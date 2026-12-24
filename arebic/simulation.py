@@ -1,7 +1,8 @@
-"""TraCI adapter for the single-junction experiment. All distances are metres."""
+"""TraCI adapter for single junction and regional experiments. All distances are metres."""
 
 import csv
 import json
+import math
 import shutil
 import sys
 import xml.etree.ElementTree as ET
@@ -14,9 +15,10 @@ from statistics import mean
 import traci
 import traci.constants as tc
 
-from .controller import Admission, Approach, CHECKPOINTS
+from .controller import Admission, Approach, CHECKPOINTS, Scheduler, schedule
 from .network import Network
-from .scenario import build_scenario
+from .scenario import DEFAULT_GREENS, build_scenario
+from .safety import ssm_options, summarize_safety
 
 EVENT_COLUMNS = ["time_s", "vehicle", "event", "detector", "turn", "cv",
                  "distance_m", "speed_m_s", "arrival_s", "delay_s", "cap_m_s"]
@@ -36,13 +38,46 @@ class Experiment:
     penetration: float = 1.0
     mode: str = "arebic"
     step: float = 0.5
+    threads: int = 1
+    backend: str = "cpu"
+    network: str = "single"
+    greens: tuple[int, int, int, int] = DEFAULT_GREENS
+    min_greens: tuple[int, int, int, int] = (5, 5, 5, 5)
+    safety: bool = False
+    ssam: bool = False
+
+    def validate(self) -> None:
+        if self.network not in ("single", "district", "va"):
+            raise ValueError("Unknown network")
+        if self.network != "single" and self.mode != "fixed":
+            raise ValueError("The 36-movement AReBIC controller requires the single network")
+        if (len(self.greens) != 4 or len(self.min_greens) != 4
+                or any(type(t) is not int for t in (*self.greens, *self.min_greens))
+                or any(g < m or m < 5 for g, m in zip(self.greens, self.min_greens))):
+            raise ValueError("Supply four green times meeting their minima of at least 5 s")
+        if (self.mode != "fixed" or self.network != "single") and self.greens != DEFAULT_GREENS:
+            raise ValueError("Custom greens require fixed mode on the single network")
+        if self.mode not in ("arebic", "fixed") or self.step not in (0.1, 0.2, 0.5, 1.0):
+            raise ValueError("Invalid mode or time step")
+        if type(self.duration) is not int or self.duration < 1:
+            raise ValueError("Duration must be a positive integer number of seconds")
+        if type(self.seed) is not int or not 0 <= self.seed <= 2147483647:
+            raise ValueError("Seed must be an integer in [0, 2147483647]")
+        if not math.isfinite(self.scale) or self.scale < 0 or not 0 <= self.penetration <= 1:
+            raise ValueError("Use a finite nonnegative scale and penetration in [0, 1]")
+        if type(self.threads) is not int or self.threads < 1:
+            raise ValueError("threads must be a positive integer")
+        if self.backend not in ("cpu", "metal"):
+            raise ValueError("Unknown scheduler backend")
+        if self.mode == "fixed" and self.backend != "cpu":
+            raise ValueError("Fixed signals have no AReBIC scheduling work. Use --backend cpu.")
 
 
 class Controller:
-    def __init__(self, network: Network, events):
+    def __init__(self, network: Network, events, scheduler: Scheduler = schedule):
         self.network = network
         self.events = events
-        self.gate = Admission()
+        self.gate = Admission(scheduler)
         self.first = {}
         self.stages = {}
         self.caps = {}
@@ -140,6 +175,8 @@ def _metrics(directory, stats):
     stats["requested"] = len(ET.parse(directory / "demand.rou.xml").findall("vehicle"))
     stats["not_departed"] = stats["requested"] - stats["departed"]
     stats["in_network"] = stats["departed"] - stats["arrived"]
+    if min(stats["not_departed"], stats["in_network"]) < 0:
+        raise RuntimeError("Demand, departure and arrival counts disagree")
     for field, output in (("duration", "duration_s"), ("waitingTime", "waiting_s"),
                           ("timeLoss", "time_loss_s"), ("routeLength", "distance_m"),
                           ("departDelay", "depart_delay_s")):
@@ -151,22 +188,36 @@ def _metrics(directory, stats):
 
 def run(experiment: Experiment, directory: Path, *, gui=False, replay=False) -> dict:
     """Build, run and collect one fixed-horizon replication."""
-    if experiment.mode not in ("arebic", "fixed") or experiment.step not in (0.1, 0.2, 0.5, 1.0):
-        raise ValueError("Invalid mode or time step")
-    if not isinstance(experiment.duration, int) or experiment.duration < 1:
-        raise ValueError("Duration must be a positive integer number of seconds")
-    if not 0 <= experiment.seed <= 2147483647:
-        raise ValueError("Seed must be in [0, 2147483647]")
+    experiment.validate()
     directory = Path(directory).resolve()
     if not replay and (directory / "replay.json").exists():
         raise ValueError("Existing replay.json would become stale. Use --replay or a new --output.")
-    config = build_scenario(directory, experiment.duration, experiment.seed, experiment.scale,
-                            binary("netconvert"), experiment.penetration, experiment.step)
-    network = Network.load(directory / "network.net.xml")
+    if experiment.ssam:
+        from .assessment import check_ssam, replay_conflicts, ssam_options, summarize_ssam
+        check_ssam()
+    if not experiment.ssam and (directory / "vehicles.trj").exists():
+        raise ValueError("Existing SSAM outputs. Use --ssam or a new --output.")
+    if not (experiment.safety or experiment.ssam) and (directory / "ssm.xml").exists():
+        raise ValueError("Existing SSM outputs. Use --safety or a new --output.")
+    if experiment.network == "single":
+        config = build_scenario(directory, experiment.duration, experiment.seed, experiment.scale,
+                                binary("netconvert"), experiment.penetration, experiment.step,
+                                experiment.greens)
+        network = Network.load(directory / "network.net.xml")
+    else:
+        from .regional import build_region
+        config, network = build_region(directory, experiment, binary("netconvert"))
     command = [binary("sumo-gui" if gui else "sumo"), "-c", str(config),
+               "--threads", str(experiment.threads),
+               "--thread-rngs", str(max(64, experiment.threads)),
                "--tripinfo-output", str(directory / "tripinfo.xml"),
                "--collision-output", str(directory / "collisions.xml"),
+               "--error-log", str(directory / "sumo.log"), "--aggregate-warnings", "5",
                "--no-step-log", "--duration-log.disable"]
+    if experiment.safety or experiment.ssam:
+        command.extend(ssm_options(directory))
+    if experiment.ssam:
+        command.extend(ssam_options(directory))
     if gui:
         command.extend(["--start", "--quit-on-end"])
     stats = dict(departed=0, arrived=0, teleports=0, grants=0, speed_commands=0, releases=0)
@@ -177,6 +228,11 @@ def run(experiment: Experiment, directory: Path, *, gui=False, replay=False) -> 
     if replay:
         fields.extend((tc.VAR_POSITION, tc.VAR_ANGLE))
     with ExitStack() as stack:
+        gpu = None
+        if experiment.backend == "metal":
+            from .metal import MetalScheduler
+            gpu = MetalScheduler()
+            stack.callback(gpu.close)
         events = csv.writer(stack.enter_context(
             (directory / "events.csv").open("w", newline="", encoding="utf8")))
         events.writerow(EVENT_COLUMNS)
@@ -187,7 +243,9 @@ def run(experiment: Experiment, directory: Path, *, gui=False, replay=False) -> 
         _, version = traci.start(command, numRetries=5)
         try:
             traci.simulation.subscribe(sim_fields)
-            control = Controller(network, events) if experiment.mode == "arebic" else None
+            control = None
+            if experiment.mode == "arebic":
+                control = Controller(network, events, gpu or schedule)
             for step in range(round(experiment.duration / experiment.step)):
                 traci.simulationStep()
                 sim = traci.simulation.getSubscriptionResults()
@@ -209,10 +267,28 @@ def run(experiment: Experiment, directory: Path, *, gui=False, replay=False) -> 
             if control:
                 stats.update(grants=control.counts["grant"], speed_commands=control.counts["advice"],
                              releases=control.counts["released"])
+            if gpu:
+                stats.update(gpu_device=gpu.device, gpu_dispatches=gpu.dispatches,
+                             gpu_requests=gpu.requests)
         finally:
             traci.close()
         result = dict(asdict(experiment), sumo_version=version, **_metrics(directory, stats))
+        if experiment.network != "single":
+            result["regional"] = json.loads((directory / "network.json").read_text())
+        fixed = experiment.mode == "fixed" and experiment.network == "single"
+        result["greens"] = list(experiment.greens) if fixed else None
+        result["min_greens"] = list(experiment.min_greens) if fixed else None
+        if experiment.safety or experiment.ssam:
+            with (directory / "sumo.log").open(encoding="utf8", errors="replace") as warnings:
+                geometry = any("Cannot compute SSM" in line for line in warnings)
+            result.update(safety=True, ssm_geometry_warning=geometry, **summarize_safety(directory))
+        if experiment.ssam:
+            result.update(summarize_ssam(directory))
         if replay:
-            stream.write('],"summary":' + json.dumps(result) + "}\n")
+            stream.write('],"summary":' + json.dumps(result))
+            if experiment.ssam:
+                conflicts = replay_conflicts(directory, experiment.step)
+                stream.write(',"conflicts":' + json.dumps(conflicts, allow_nan=False))
+            stream.write("}\n")
         (directory / "summary.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf8")
     return result

@@ -3,23 +3,24 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>CV_Sim · 교차로 주행 기록</title>
+  <title>SUMO + AReBIC</title>
   <link rel="stylesheet" href="style.css">
   <script defer src="demo.js"></script>
+  <script defer src="comparison.js"></script>
   <script defer src="viewer.js"></script>
 </head>
 <body>
   <header>
     <nav class="wrap" aria-label="프로젝트">
-      <div class="brand">
+      <h1 class="brand">
         <svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true">
           <rect width="32" height="32" rx="8" fill="#0c343d"/>
           <path d="M3 13h6q4 0 4-4V3M19 29v-6q0-4 4-4h6" fill="none" stroke="#69efcf" stroke-width="3"/>
           <path d="M3 19h6q4 0 4 4v6M19 3v6q0 4 4 4h6" fill="none" stroke="#fff" stroke-width="3"/>
         </svg>
-        CV_Sim
-      </div>
-      <a href="https://github.com/ycanns/CV_Sim">GitHub ↗</a>
+        SUMO + AReBIC
+      </h1>
+      <a href="https://github.com/ycanns/AReBIC">GitHub ↗</a>
       <button id="open">
         <svg width="18" height="18" viewBox="0 0 20 20" aria-hidden="true">
           <path d="M3 12v5h14v-5M10 13V3m-4 4 4-4 4 4"/>
@@ -31,34 +32,49 @@
   </header>
   <main class="wrap">
     <div class="heading">
-      <div>
-        <p class="eyebrow">SUMO &nbsp;/&nbsp; CONNECTED VEHICLES</p>
-        <h1><span id="mode">AReBIC</span> 교차로 시뮬레이션</h1>
+      <div class="networks" role="group" aria-label="도로망 선택">
+        <button data-network="single" aria-pressed="true">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M9 2v5q0 2-2 2H2m20 0h-5q-2 0-2-2V2M2 15h5q2 0 2 2v5m6 0v-5q0-2 2-2h5"/>
+          </svg>
+          단일 교차로
+        </button>
+        <button data-network="va" aria-pressed="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M2 5l7-2 6 2 7-2v16l-7 2-6-2-7 2zM9 3v16m6-14v16M2 15l7-5 6 2 7-4"/>
+          </svg>
+          VA 도시 도로망
+        </button>
+        <button data-network="district" aria-pressed="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M3 8V3h5m8 0h5v5M8 21H3v-5m18 0v5h-5M6 15l6-4 6 3m-6-3V6"/>
+          </svg>
+          VA 부분 도로망
+        </button>
       </div>
       <div class="config">
-        <label for="example">예제 비교</label>
-        <select id="example">
-          <option value="0">AReBIC · CV 100%</option>
-          <option value="1">AReBIC · CV 50%</option>
-          <option value="2">AReBIC · CV 0%</option>
-          <option value="3">고정 신호 · CV 100%</option>
-          <option id="custom" hidden disabled value="-1">내 기록</option>
-        </select>
-        <span id="source" hidden></span><span id="settings"></span>
+        <label for="example">주행 기록</label>
+        <select id="example" aria-label="주행 기록"></select>
+        <span id="settings"></span>
       </div>
     </div>
     <noscript>주행 기록을 재생하려면 JavaScript를 켜 주세요.</noscript>
     <p id="error" role="alert" hidden></p>
     <div class="dashboard">
-      <section class="player" aria-label="교차로 주행 기록">
+      <section class="player" aria-label="SUMO 주행 기록">
         <div class="map">
           <canvas id="roads" aria-hidden="true"></canvas>
-          <canvas id="cars" aria-label="북쪽이 위인 4지 교차로의 차량 위치와 진행 방향"></canvas>
+          <canvas id="cars" tabindex="0" aria-label="차량 위치 지도. 방향키로 이동하고 더하기와 빼기로 확대하거나 축소하세요."></canvas>
           <div class="legend">
             <span>커넥티드 차량</span><span>일반 차량</span><span id="grantKey">진입 허가</span>
           </div>
           <span class="north" aria-label="북쪽">N</span>
           <div class="zoom">
+            <button id="fit" aria-label="도로망 전체 보기" title="도로망 전체 보기" disabled>
+              <svg width="18" height="18" viewBox="0 0 20 20" aria-hidden="true">
+                <path d="M3 8V3h5m4 0h5v5m0 4v5h-5m-4 0H3v-5"/>
+              </svg>
+            </button>
             <button id="out" aria-label="축소" disabled>−</button>
             <button id="in" aria-label="확대" disabled>+</button>
           </div>
@@ -116,18 +132,96 @@
         </section>
       </aside>
     </div>
+    <div class="analysis">
+      <section id="region" hidden>
+        <h2>도로망과 교통 수요</h2>
+        <dl class="regional">
+          <div><dt>도로 링크</dt><dd id="edges">–</dd></div>
+          <div><dt>신호 제어기</dt><dd id="signalsCount">–</dd></div>
+          <div><dt>시간당 기준 수요</dt><dd id="volume">–</dd></div>
+        </dl>
+        <p>시뮬레이션 수요 배율 <b id="demandScale">–</b></p>
+      </section>
+      <section id="signals" hidden>
+        <h2>현시별 녹색 시간<span id="cycle"></span></h2>
+        <div class="phaseBar" aria-hidden="true"></div>
+        <dl class="phases">
+          <div><dt>남북 좌회전</dt><dd></dd></div>
+          <div><dt>남북 직진</dt><dd></dd></div>
+          <div><dt>동서 좌회전</dt><dd></dd></div>
+          <div><dt>동서 직진</dt><dd></dd></div>
+        </dl>
+        <p>주요 진행 방향을 기준으로 표시합니다. 각 현시의 녹색 뒤에 황색 3초와 전적색 2초가 이어집니다.</p>
+      </section>
+      <section id="safety" hidden>
+        <h2>차량 간 상충 분석</h2>
+        <p id="geometryWarning" role="note" hidden>일부 차량 경로의 교차 지점을 SUMO SSM 분석에 사용할 수 없어 상충 건수가 실제 시뮬레이션에서 발생한 건수보다 적을 수 있습니다.</p>
+        <table>
+          <thead>
+            <tr><th scope="col">분석 도구</th><th scope="col">상충</th><th scope="col">최소 TTC</th><th scope="col">최소 PET</th></tr>
+          </thead>
+          <tbody>
+            <tr id="ssm"><th scope="row">SUMO SSM</th><td></td><td></td><td></td></tr>
+            <tr id="ssam"><th scope="row">FHWA SSAM</th><td></td><td></td><td></td></tr>
+          </tbody>
+        </table>
+        <div id="eventControls" hidden>
+          <div class="eventNav">
+            <button id="previousEvent" aria-label="이전 상충" title="이전 상충">‹</button>
+            <select id="conflict" aria-label="상충 위치 보기"></select>
+            <button id="nextEvent" aria-label="다음 상충" title="다음 상충">›</button>
+          </div>
+          <output id="eventPair" aria-live="polite"></output>
+          <p>SSAM 상충을 선택하면 TTC가 최소인 시각에 가장 가까운 기록에서 재생이 멈춥니다. 주황색 원은 PET가 최소인 위치를 표시하므로 해당 시각의 차량 위치와 다를 수 있습니다.</p>
+        </div>
+        <p>TTC는 예상 충돌까지 남은 시간, PET는 한 차량이 상충 구역을 벗어난 뒤 다음 차량이 들어오기까지 걸린 시간입니다. 도구마다 상충을 판정하는 기준이 다릅니다. 측정값이 없으면 –로 표시합니다.</p>
+      </section>
+    </div>
+    <details id="comparison" hidden>
+      <summary>McT7F9 신호안 15개 비교 · 600초 별도 실험</summary>
+      <p>위 주행 기록과 별도로 McT7F9의 TRANSYT-7F 신호안을 기준으로 주기와 녹색 시간을 바꿔 비교했습니다. 모든 후보에 시드 1과 출발 요청 730대를 동일하게 적용하고, SUMO를 0.5초 간격으로 600초간 실행했습니다.</p>
+      <p id="tradeoff"></p>
+      <div class="studyTags">
+        <span class="base">기준 #1</span>
+        <span class="winner" id="timeWinner"></span>
+        <span class="pareto" id="paretoList"></span>
+      </div>
+      <div class="studyTable" role="region" aria-label="신호안 순위표" tabindex="0">
+        <table aria-label="총 소요 시간 순으로 정렬한 신호안 비교">
+          <thead>
+            <tr>
+              <th scope="col">후보</th>
+              <th scope="col">주기<span> (초)</span></th>
+              <th scope="col">녹색 시간<span> (초)</span></th>
+              <th scope="col">총 소요 시간<span> (대·초)</span></th>
+              <th scope="col">도착<span> (대)</span></th>
+              <th scope="col">SSAM<span> 상충 (건)</span></th>
+            </tr>
+          </thead>
+          <tbody id="plans"></tbody>
+        </table>
+      </div>
+      <p>녹색 시간은 남북 좌회전, 남북 직진, 동서 좌회전, 동서 직진 순입니다. 총 소요 시간은 출발 요청부터 도착 또는 실험 종료까지 차량별로 걸린 시간을 더한 값입니다.</p>
+      <p>파레토 후보는 비교한 신호안 중 총 소요 시간과 상충 건수 어느 한쪽을 더 줄이려면 다른 쪽이 늘어나는 안입니다. SSAM 상충 건수에는 교통량이나 주행 거리에 따른 노출량 보정을 적용하지 않았습니다. 이 결과로 실제 도로의 사고 위험을 예측할 수 없습니다.</p>
+    </details>
     <section class="guide">
       <h2>주행 기록 읽기</h2>
       <p id="method"></p>
-      <p>네 예제는 같은 수요로 SUMO를 120초씩 실행한 기록입니다. 예제를 바꾸면 같은 시점을 비교할 수 있습니다. CV 비율은 속도 명령을 받을 차량의 설정 확률입니다.</p>
-      <p>차량을 터치하거나 마우스를 올리면 차량 번호와 속도가 표시됩니다. 재생 중에는 두 기록 시점 사이의 위치를 보간합니다.</p>
+      <p>휠이나 +와 − 버튼으로 지도를 확대·축소하세요. 확대하면 지도를 끌어 이동할 수 있습니다. 전체 보기 버튼을 누르면 도로망이 화면에 맞춰집니다. 차량을 터치하거나 마우스를 올리면 차량 번호와 속도가 표시됩니다.</p>
+      <p>재생 중에는 기록 시점 사이의 차량 위치를 보간합니다. 넓은 지역을 볼 때는 차량을 점으로 표시합니다. CV 비율은 차량을 커넥티드 차량으로 설정할 확률입니다.</p>
       <p>현재 차량 상태는 화면 밖 차량을 포함합니다. 전체 실행 결과에서 통행 시간과 대기 시간은 도착한 차량만으로 계산합니다.</p>
       <details>
-        <summary>같은 조건으로 예제 실행하기</summary>
-        <p>저장소의 README에 따라 Python과 SUMO를 설치한 뒤 프로젝트 폴더에서 실행하세요.</p>
+        <summary>직접 SUMO를 실행해 주행 기록 열기</summary>
+        <p><a href="https://github.com/ycanns/AReBIC#readme">설치 안내</a>에 따라 Python과 SUMO를 설치한 뒤 프로젝트 폴더에서 실행하세요.</p>
         <pre><code>python -m arebic --duration 120 --seed 1 --replay --output runs/demo</code></pre>
         <p>상단의 <b>기록 열기</b>에서 <code>runs/demo/replay.json</code>을 선택하세요. 파일은 브라우저 안에서만 읽습니다.
           고정 신호와 비교하려면 <code>--mode fixed</code>를 추가하고 출력 폴더를 <code>runs/fixed</code>로 바꾸세요.</p>
+        <p>단일 교차로에서 신호 주기와 현시별 녹색 시간을 탐색하려면 다음 명령을 실행하고 <code>runs/search/winner/replay.json</code>을 여세요.</p>
+        <pre><code>python -m arebic --optimize --cycles 68,78,88 --workers 4 --safety --replay --output runs/search</code></pre>
+        <p>VA 도시 도로망과 부분 도로망을 웹 예제와 같은 수요 조건으로 실행하려면 아래 명령을 사용하세요. 각 출력 폴더의 <code>replay.json</code>을 열면 됩니다.</p>
+        <pre><code>python -m arebic --network va --duration 300 --penetration 0.5 --scale 0.25 --safety --replay --output runs/va-demo
+python -m arebic --network district --duration 300 --penetration 0.5 --scale 0.5 --safety --replay --output runs/district-demo</code></pre>
+        <p><code>--safety</code>는 SUMO SSM 분석을 켭니다. 설치 안내에 따라 SSAM 콘솔을 준비한 뒤 <code>--ssam</code>을 추가하면 두 분석 결과를 함께 확인할 수 있습니다.</p>
       </details>
     </section>
   </main>

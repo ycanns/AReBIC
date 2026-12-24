@@ -2,7 +2,7 @@
 
 from collections import defaultdict
 from dataclasses import dataclass
-from typing import Optional
+from typing import Callable, NamedTuple, Optional
 
 from .network import Movement
 
@@ -33,6 +33,31 @@ class Plan:
     speed_cap: Optional[float]
 
 
+class Prediction(NamedTuple):
+    latency: float
+    remaining: float
+    earliest: float
+    within: float
+
+
+def predict(now: float, car: Approach) -> Prediction:
+    """Travel at observed speed during latency, clipped at the stop line."""
+    latency = RESPONSE_S + COMMUNICATION_S
+    if car.speed > 0:
+        latency = min(latency, car.distance / car.speed)
+    remaining = max(0.0, car.distance - car.speed * latency)
+    earliest = now + latency + remaining / car.cruise
+    return Prediction(latency, remaining, earliest, min(car.cruise, car.movement.speed_limit))
+
+
+def make_plan(now: float, car: Approach, estimate: Prediction, arrival: float) -> Plan:
+    delay = arrival - estimate.earliest
+    cap = None
+    if car.connected and delay > 1e-6 and estimate.remaining > 1e-6:
+        cap = estimate.remaining / (arrival - now - estimate.latency)
+    return Plan(arrival, delay, cap)
+
+
 def ordered_requests(approaches: list[Approach], priority: dict[str, int]) -> list[Approach]:
     """Serve each lane's head before followers, then use the MATLAB FIFO key."""
     queues = defaultdict(list)
@@ -57,33 +82,27 @@ def schedule(now: float, approaches: list[Approach],
     plans = {}
     for car in ordered_requests(approaches, priority or {}):
         move = car.movement
-        # During communication and response the vehicle travels at observed
-        # speed. Clip to a potential stop-line crossing during this interval.
-        latency = RESPONSE_S + COMMUNICATION_S
-        if car.speed > 0:
-            latency = min(latency, car.distance / car.speed)
-        remaining = max(0.0, car.distance - car.speed * latency)
-        earliest = now + latency + remaining / car.cruise
-        within = min(car.cruise, move.speed_limit)
-        arrival = max(earliest, lane_ready.get(move.detector, now))
+        estimate = predict(now, car)
+        within = estimate.within
+        arrival = max(estimate.earliest, lane_ready.get(move.detector, now))
         for cell, offset in move.cells:
             arrival = max(arrival, clear_at.get(cell, now) - offset / within)
         for cell, offset in move.cells:
             rear_exit = arrival + (offset + car.length) / within
             clear_at[cell] = max(clear_at.get(cell, now), rear_exit + CLEARANCE_S)
         lane_ready[move.detector] = arrival + car.length / within + CLEARANCE_S
-        delay = arrival - earliest
-        cap = None
-        if car.connected and delay > 1e-6 and remaining > 1e-6:
-            cap = remaining / (arrival - now - latency)
-        plans[car.vehicle] = Plan(arrival, delay, cap)
+        plans[car.vehicle] = make_plan(now, car, estimate, arrival)
     return plans
+
+
+Scheduler = Callable[[float, list[Approach], dict[str, int]], dict[str, Plan]]
 
 
 class Admission:
     """Latch permissions until the vehicle rear actually clears the junction."""
 
-    def __init__(self) -> None:
+    def __init__(self, scheduler: Scheduler = schedule) -> None:
+        self.schedule = scheduler
         self.active: dict[str, Movement] = {}
 
     def update(self, now: float, approaches: list[Approach],
@@ -120,7 +139,7 @@ class Admission:
         # the movements that can actually use the intersection this step.
         priority = {vid: 0 for vid in keep}
         priority.update({car.vehicle: 1 for car in candidates})
-        plans = schedule(now, approaches, priority)
+        plans = self.schedule(now, approaches, priority)
         for car in candidates:
             if plans[car.vehicle].delay <= 1e-6:
                 self.active[car.vehicle] = car.movement

@@ -1,6 +1,6 @@
-# CV_Sim 작업 지침
+# AReBIC 작업 지침
 
-이 저장소는 단일 교차로 AReBIC 실험을 Python과 Eclipse SUMO로 재현한다. 코드 변경의 기준은 [모형 설명](MODEL.md), [실행 안내](README.md), 원본 값에 고정된 회귀 테스트다. 사용자와 연구 문서에는 한국어를 쓰고, Python 식별자와 데이터 열 이름은 영어로 유지한다.
+이 저장소는 단일 교차로 AReBIC과 VA 도로망의 교통·안전 실험을 Python과 Eclipse SUMO로 재현한다. 코드 변경의 기준은 [모형 설명](MODEL.md), [실행 안내](README.md), 원본 값에 고정된 회귀 테스트다. 사용자와 연구 문서에는 한국어를 쓰고, Python 식별자와 데이터 열 이름은 영어로 유지한다.
 
 ## 환경과 검증
 
@@ -13,6 +13,8 @@ python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
 sumo --version
 netconvert --version
+# SSAM 통합 검증과 웹 예제 생성에 필요
+python -m arebic.build_ssam
 ```
 
 - 전체 검증은 `python -m unittest discover -v`로 실행한다. 통합 테스트에는 로컬 TCP 소켓과 SUMO가 필요하다. TraCI 연결 실패와 모형 검증 실패를 구분한다.
@@ -30,6 +32,10 @@ netconvert --version
 | 원본 격자 | `arebic/paths.py` | 14×14, 36개 경로, 548개 순서쌍, 중복·동일 거리 보존 |
 | 시간 계획과 진입 허가 | `arebic/controller.py` | TraCI 없이 단위 테스트 가능, FIFO 동률, 후미 통과 전 잠금 |
 | 관측과 명령, 결과 파일 | `arebic/simulation.py` | 실제 SUMO 통합 테스트, 일반 차량에는 속도 명령 금지 |
+| VA 원본 변환과 경로 | `arebic/import_va.py`, `arebic/va.json`, `arebic/regional.py` | 원본과 변환본 구분, 57개 존, 전체망 17,071대와 부분망 6,494대, 도달 불가능한 OD 0건 |
+| 신호 입력과 탐색 | `arebic/transyt.py`, `arebic/optimize.py` | 현시 순서, 최소 녹색, 동일 수요 XML, 미도착·미출발 포함, 재실행 시 점수와 안전 지표 일치 |
+| 병렬 실험과 예약 | `arebic/batch.py`, `arebic/metal.py`, `arebic/metal_bridge.m`, `arebic/reservations.metal` | 독립 프로세스와 출력 경로, CPU 대비 이벤트 순서와 목표 속도 대조 |
+| 안전 분석 | `arebic/safety.py`, `arebic/ssam.py`, `arebic/assessment.py`, `arebic/build_ssam.py` | SUMO SSM과 SSAM 분리, 실제 콘솔로 이진 궤적·건수·빈 결과 검증 |
 | 명령행과 웹 예제 | `arebic/__main__.py`, `arebic/examples.py`, `docs/` | README 명령과 화면의 예제가 일치 |
 
 - 단위는 m, s, m/s로 통일한다. ft와 km/h는 입력 경계 또는 표시 단계에서만 변환한다. 시각은 TraCI의 시뮬레이션 시각을 쓴다.
@@ -38,9 +44,16 @@ netconvert --version
 - 기본 속도 안전 검사와 교차로 충돌 검사를 유지한다. 허가 없는 진입은 명시적으로 실패시킨다. 빈 표본의 평균은 JSON `null`로 기록한다.
 - MATLAB의 기하 수치나 수요를 수정할 때는 출처와 단위, 차이를 MODEL.md와 테스트에 함께 남긴다. 복수 교차로, 버스 우선 또는 새로운 정책은 별도 시나리오나 모드로 추가한다.
 
+## 추가 확인
+
+- VA의 두 범위는 신호가 있는 여러 교차로와 우선 통행 교차로를 가진다. 단일 교차로의 검지기·예약 규칙을 VA에 자동 적용하지 않는다. 변환을 바꿀 때는 `MODEL.md`에 분할·접합 기준을 기록하고 `netconvert.log`, `sumo.log`, `network.json`과 실제 통행 경로를 확인한다.
+- `--workers`와 `--threads`를 구분한다. Metal이 없으면 GPU 검증을 건너뛴 사실을 보고한다. 요청된 GPU 작업을 자동으로 CPU로 바꾸지 않는다.
+- McT7F9 예제 원문과 실행 파일, SSAM 압축 파일과 빌드 결과는 공개 트리에서 제외한다. SSAM의 빌드 입력 체크섬을 변경할 때 공식 저장소의 변경 내역과 파일 형식 호환성을 먼저 확인한다.
+- SSAM의 0건은 콘솔의 분석 완료와 0건 메시지를 모두 확인한다. SUMO가 일부 상충 지점을 계산하지 못했을 때 경고를 보존한다. 실험 비교 시 시드, 관측 시간, 스텝과 교통량을 표시하고 상충과 실제 충돌을 따로 다룬다.
+
 ## 결과와 배포
 
 - `runs/`는 로컬 실험 폴더다. 서로 다른 실험은 별도 출력 경로를 쓴다. 원본 연구 폴더, .mat, .inp, DLL, 논문, 개인 경로, 가상환경, 원본 로그를 커밋하지 않는다.
-- 웹 예제는 루트에서 `python -m arebic.examples`로 재생성한다. 이 명령은 `runs/demo`, `runs/half`, `runs/unequipped`, `runs/fixed`와 `docs/demo.js`를 갱신한다. 예제 수치를 손으로 편집하지 않는다.
-- GitHub Pages는 `main`의 `/docs`에서 배포된다. 상대 경로와 오프라인 열기를 유지한다. `node --check docs/viewer.js` 후 브라우저에서 네 예제 전환, 재생·탐색, 확대, 로컬 JSON 열기를 확인한다. 사용자가 선택한 파일은 브라우저 밖으로 보내지 않는다.
+- 웹 예제는 루트에서 `python -m arebic.examples`로 재생성한다. 이 명령은 SSAM과 SUMO를 실행해 `docs/demo.js`와 `docs/comparison.js`를 갱신한다. 재생성 후 `python -m unittest tests.test_examples -v`로 확인한다. 예제 수치를 손으로 편집하지 않는다.
+- GitHub Pages는 `main`의 `/docs`에서 배포된다. 상대 경로와 오프라인 열기를 유지한다. `node --check docs/viewer.js` 후 브라우저에서 세 도로망과 일곱 예제 전환, 재생·탐색, 확대, 상충 이동, McT7F9 비교표, 로컬 JSON 열기를 확인한다. 사용자가 선택한 파일은 브라우저 밖으로 보내지 않는다.
 - 변경 파일과 `git diff --cached --check`를 검토한다. 실제 실행 결과와 추정치를 구분하고, VISSIM 수치 재현이나 실도로 안전을 근거 없이 주장하지 않는다.

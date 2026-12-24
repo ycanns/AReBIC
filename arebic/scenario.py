@@ -25,6 +25,7 @@ LANES = 3
 LANE_WIDTH = 3.66
 CORNER_RADIUS = 6.5
 CLOCKWISE = "NESW"
+DEFAULT_GREENS = (18, 6, 18, 16)
 
 
 def _write(element: ET.Element, filename: Path) -> None:
@@ -32,8 +33,8 @@ def _write(element: ET.Element, filename: Path) -> None:
     ET.ElementTree(element).write(filename, encoding="utf-8", xml_declaration=True)
 
 
-def _fixed_signals(connections: ET.Element) -> ET.Element:
-    """78 s SUMO comparison cycle, separate from the AReBIC controller."""
+def _fixed_signals(connections: ET.Element, greens=DEFAULT_GREENS) -> ET.Element:
+    """Fixed-time SUMO comparison cycle, separate from the AReBIC controller."""
     tls = ET.Element("tlLogics")
     program = ET.SubElement(tls, "tlLogic", id="J", type="static", programID="0", offset="0")
     # A 9-character block serves one approach. For each of lanes 0, 1, 2,
@@ -43,10 +44,11 @@ def _fixed_signals(connections: ET.Element) -> ET.Element:
     # The S/W driver yields to the N/E driver on this particular movement.
     yield_left = "rrg" + "rrG" * 2
     straight, stop = "GGr" + "rGr" * 2, "rrr" * 3
-    for green, state in ((18, left + right + yield_left + right),
-                         (6, (straight + stop) * 2),
-                         (18, right + left + right + yield_left),
-                         (16, (stop + straight) * 2)):
+    states = (left + right + yield_left + right, (straight + stop) * 2,
+              right + left + right + yield_left, (stop + straight) * 2)
+    if len(greens) != 4 or any(type(g) is not int or g < 5 for g in greens):
+        raise ValueError("Supply four green times of at least 5 whole seconds")
+    for green, state in zip(greens, states):
         ET.SubElement(program, "phase", duration=str(green), state=state)
         ET.SubElement(program, "phase", duration="3", state=state.lower().replace("g", "y"))
         ET.SubElement(program, "phase", duration="2", state="r" * len(state))
@@ -55,7 +57,7 @@ def _fixed_signals(connections: ET.Element) -> ET.Element:
     return tls
 
 
-def _network(directory: Path, netconvert: str) -> None:
+def _network(directory: Path, netconvert: str, greens) -> None:
     nodes = ET.Element("nodes")
     ET.SubElement(nodes, "node", id="J", type="traffic_light", x="0", y="0",
                   radius=str(CORNER_RADIUS))
@@ -81,7 +83,7 @@ def _network(directory: Path, netconvert: str) -> None:
     _write(nodes, directory / "network.nod.xml")
     _write(edges, directory / "network.edg.xml")
     _write(connections, directory / "network.con.xml")
-    _write(_fixed_signals(connections), directory / "network.tll.xml")
+    _write(_fixed_signals(connections, greens), directory / "network.tll.xml")
     executable = shutil.which(netconvert)
     if not executable:
         raise FileNotFoundError(f"Cannot find a SUMO netconvert executable at {netconvert!r}")
@@ -155,7 +157,7 @@ def _demand(directory: Path, duration: float, seed: int, scale: float,
 
 def build_scenario(directory: Path, duration: float, seed: int, scale: float = 1.0,
                    netconvert: str = "netconvert", penetration: float = 1.0,
-                   step_length: float = 0.5) -> Path:
+                   step_length: float = 0.5, greens=DEFAULT_GREENS) -> Path:
     """Generate a SUMO network, matched demand and a self-contained config.
 
     Demand ends after the second source matrix, even for longer simulations.
@@ -172,8 +174,12 @@ def build_scenario(directory: Path, duration: float, seed: int, scale: float = 1
 
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
-    _network(directory, netconvert)
+    _network(directory, netconvert, greens)
     _demand(directory, duration, seed, scale, penetration)
+    return write_config(directory, duration, seed, step_length)
+
+
+def write_config(directory, duration, seed, step_length):
     config = ET.Element("configuration")
     inputs = ET.SubElement(config, "input")
     ET.SubElement(inputs, "net-file", value="network.net.xml")
