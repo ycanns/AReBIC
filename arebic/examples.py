@@ -1,6 +1,9 @@
 """Regenerate the browser examples using real SUMO and USDOT SSAM runs."""
 
+import argparse
 from dataclasses import replace
+import hashlib
+import re
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory, mkdtemp
@@ -20,7 +23,26 @@ def _comparison(report):
     return "window.AREBIC_COMPARISON=" + json.dumps(result, allow_nan=False, indent=2) + ";\n"
 
 
+def version_assets():
+    """Keep prior GitHub Pages caches from mixing files across releases."""
+    index = Path("docs/index.html")
+    html = index.read_text(encoding="utf8")
+    for name in ("style.css", "viewer.js", "demo.js", "comparison.js"):
+        version = hashlib.sha256((index.parent / name).read_bytes()).hexdigest()[:12]
+        pattern = '"' + re.escape(name) + r'(?:\?v=[0-9a-f]+)?"'
+        html, count = re.subn(pattern, f'"{name}?v={version}"', html)
+        if count != 1:
+            raise ValueError(f"Expected exactly one {name} reference")
+    index.write_text(html, encoding="utf8")
+
+
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--assets-only", action="store_true",
+                        help="refresh browser cache keys without re-running SUMO")
+    if parser.parse_args().assets_only:
+        version_assets()
+        return
     check_ssam()
     examples = {}
     base = Experiment(safety=True, ssam=True)
@@ -67,6 +89,7 @@ def main():
         table.write_text(_comparison(comparison), encoding="utf8")
         output.replace("docs/demo.js")
         table.replace("docs/comparison.js")
+    version_assets()
 
 
 if __name__ == "__main__":

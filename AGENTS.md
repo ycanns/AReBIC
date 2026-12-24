@@ -54,6 +54,6 @@ python -m arebic.build_ssam
 ## 결과와 배포
 
 - `runs/`는 로컬 실험 폴더다. 서로 다른 실험은 별도 출력 경로를 쓴다. 원본 연구 폴더, .mat, .inp, DLL, 논문, 개인 경로, 가상환경, 원본 로그를 커밋하지 않는다.
-- 웹 예제는 루트에서 `python -m arebic.examples`로 재생성한다. 이 명령은 SSAM과 SUMO를 실행해 `docs/demo.js`와 `docs/comparison.js`를 갱신한다. 재생성 후 `python -m unittest tests.test_examples -v`로 확인한다. 예제 수치를 손으로 편집하지 않는다.
+- 웹 예제는 루트에서 `python -m arebic.examples`로 재생성한다. 이 명령은 SSAM과 SUMO를 실행해 `docs/demo.js`와 `docs/comparison.js`를 갱신한다. 화면 코드나 스타일만 변경한 경우 `python -m arebic.examples --assets-only`로 HTML에 연결한 파일의 버전을 갱신한다. 재생성 후 `python -m unittest tests.test_examples -v`로 확인한다. 예제 수치를 손으로 편집하지 않는다.
 - GitHub Pages는 `main`의 `/docs`에서 배포된다. 상대 경로와 오프라인 열기를 유지한다. `node --check docs/viewer.js` 후 브라우저에서 세 도로망과 일곱 예제 전환, 재생·탐색, 확대, 상충 이동, McT7F9 비교표, 로컬 JSON 열기를 확인한다. 사용자가 선택한 파일은 브라우저 밖으로 보내지 않는다.
 - 변경 파일과 `git diff --cached --check`를 검토한다. 실제 실행 결과와 추정치를 구분하고, VISSIM 수치 재현이나 실도로 안전을 근거 없이 주장하지 않는다.

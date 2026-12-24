@@ -1,5 +1,6 @@
 """Check that the bundled interactive examples match their SUMO and SSAM data."""
 
+import hashlib
 import json
 from pathlib import Path
 import unittest
@@ -14,6 +15,13 @@ def load(name, variable):
 
 
 class ReplayTests(unittest.TestCase):
+    def test_page_loads_matching_versions(self):
+        docs = Path(__file__).parents[1] / "docs"
+        html = (docs / "index.html").read_text(encoding="utf8")
+        for asset in ("style.css", "viewer.js", "demo.js", "comparison.js"):
+            version = hashlib.sha256((docs / asset).read_bytes()).hexdigest()[:12]
+            self.assertIn(f'"{asset}?v={version}"', html, asset)
+
     def test_replays_and_safety_navigation(self):
         records = load("demo.js", "AREBIC_DEMOS")
         self.assertEqual(set(records), {"demo", "half", "unequipped", "fixed",
