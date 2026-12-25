@@ -37,7 +37,7 @@ python -m arebic.ssam
 | 관측과 명령, 결과 파일 | `arebic/simulation.py` | 실제 SUMO 통합 테스트, 일반 차량에는 속도 명령 금지 |
 | VA 원본 변환과 경로 | `arebic/import_va.py`, `arebic/va.json`, `arebic/regional.py` | 원본과 변환본 구분, 57개 존, 전체망 17,071대와 부분망 6,494대, 도달 불가능한 OD 0건 |
 | VA 교차로별 예약 | `arebic/va_geometry.py`, `arebic/va_control.py` | 전체망 51개 신호·756개 이동, 부분망 11개 신호·133개 이동, 내부 차로 추적과 후미 통과 후 차로 변경 설정 복원 |
-| VA 신호 탐색과 비교 | `arebic/va_plans.py`, `arebic/comparison.py` | 후보 6개, 시드별 수요 XML 바이트 일치, 선정안 재실행 결과 일치, 지체와 주행 거리에는 미도착 차량 포함 |
+| VA 신호 탐색과 비교 | `arebic/va_plans.py`, `arebic/comparison.py` | 기본 6개가 모두 탈락한 시드만 수요 비례 8개 추가, 시드별 수요 XML 바이트 일치, 선정안 재실행 결과 일치, 지체와 주행 거리에는 미도착 차량 포함 |
 | 신호 입력과 탐색 | `arebic/transyt.py`, `arebic/optimize.py` | 현시 순서, 최소 녹색, 동일 수요 XML, 미도착·미출발 포함, 재실행 시 점수와 안전 지표 일치 |
 | 병렬 실험과 예약 | `arebic/batch.py`, `arebic/metal.py`, `arebic/metal_bridge.m`, `arebic/reservations.metal` | 독립 프로세스와 출력 경로, CPU 대비 이벤트 순서와 목표 속도 대조 |
 | 안전 분석 | `arebic/safety.py`, `arebic/ssam.py`, `arebic/assessment.py`, `arebic/build_ssam.py` | SUMO SSM과 SSAM 분리, 실제 콘솔로 이진 궤적·건수·빈 결과 검증 |
@@ -48,6 +48,13 @@ python -m arebic.ssam
 - CAV/CV 보급률을 바꿔도 같은 시드에서 출발 시각, OD, 차로, 희망 속도는 유지한다. 난수 스트림을 추가할 때 기존 추출 순서를 바꾸지 않는다.
 - 기본 속도 안전 검사와 교차로 충돌 검사를 유지한다. 허가 없는 진입은 명시적으로 실패시킨다. 빈 표본의 평균은 JSON `null`로 기록한다.
 - MATLAB의 기하 수치나 수요를 수정할 때는 출처와 단위, 차이를 MODEL.md와 테스트에 함께 남긴다. 복수 교차로, 버스 우선 또는 새로운 정책은 별도 시나리오나 모드로 추가한다.
+
+## VA 교차로와 정지 진단
+
+- 32·82·335번의 원본 회전과 차로 연결을 유지한다. `tests.test_va_junctions`에서 32번의 외측 분기, 82번의 내부 차로 변경 제한, 335번의 진입 전 양보를 확인한다. 충돌 감지 설정을 바꿔 충돌을 줄이지 않는다.
+- 228·229번처럼 짧은 도로를 공유하는 교차로에서는 진출 차로의 여유, 진입 전 정지한 선두의 대기 순번, 움직이는 차량과 후미의 상충 잠금을 점검한다. `tests.test_receiving`을 실행한다.
+- 정지는 실제 FCD 속도로 집계한다. `tests.test_stops`와 `arebic.stops`를 사용해 교차로별 정지 후 진입과 무정지 진입의 합을 검증한다. 허가 시각과 실제 진입 시각을 구분하고 미진입은 별도로 보고한다.
+- `docs/prior.js`는 수정 전 `cda536a`의 별도 충돌 기록이다. 새 실험의 궤적이나 충돌 집계에 섞지 않는다. 수정 전후 대조 자료와 재생 자료의 출처는 MODEL.md를 참고한다.
 
 ## 추가 확인
 
@@ -60,8 +67,8 @@ python -m arebic.ssam
 ## 결과와 배포
 
 - `runs/`는 로컬 실험 폴더다. 서로 다른 실험은 별도 출력 경로를 쓴다. 원본 연구 폴더, .mat, .inp, DLL, 논문, 개인 경로, 가상환경, 원본 로그를 커밋하지 않는다.
-- 단일 교차로 5개 예제와 McT7F9 표는 `python -m arebic.examples`로 갱신한다. 화면 코드나 스타일만 변경한 경우 `python -m arebic.examples --assets-only`로 HTML의 6개 파일 버전을 갱신한다. 예제 수치를 손으로 편집하지 않는다.
-- VA 공개 데이터는 README의 libsumo 1.29.0 명령 두 개를 새 출력 폴더에서 실행한 뒤 `python -m arebic.hourly --root runs/hour`로 만든다. 수요 100%, CV 50%, 3,600초, 0.5초 간격, 시드 1~3, 두 도로망과 세 방식의 18개 결과를 확인한다. 각 시드마다 후보 6개를 같은 실행 환경에서 검증한다. SSAM 단독 분석에서 비워 둔 SSM 필드를 0으로 채우지 않는다.
+- 단일 교차로 5개 예제와 McT7F9 표는 `python -m arebic.examples`로 갱신한다. 화면 코드나 스타일만 변경한 경우 `python -m arebic.examples --assets-only`로 HTML의 7개 파일 버전을 갱신한다. 예제 수치를 손으로 편집하지 않는다.
+- VA 공개 데이터는 README의 libsumo 1.29.0 명령 두 개를 새 출력 폴더에서 실행한 뒤 `python -m arebic.hourly --root runs/hour`로 만든다. 수요 100%, CV 50%, 3,600초, 0.5초 간격, 시드 1~3, 두 도로망과 세 방식의 18개 결과를 확인한다. 각 시드마다 기본 후보 6개를 같은 실행 환경에서 검증한다. 충돌·강제 이동 때문에 전부 탈락한 경우만 추가 8개를 모두 기록한다. SSAM 단독 분석에서 비워 둔 SSM 필드를 0으로 채우지 않는다.
 - `docs/hour.js`와 `docs/tracks/`에는 시드 1의 모든 차량 표본을 유지한다. 신호 교차로 수, 선택한 차량의 속도·허가, 분 경계 탐색, 시각과 확대 위치를 유지한 정책 전환, 충돌 직전 이동과 시드 합산 전환을 확인한다. 공개 CSV의 합계와 README를 대조한다. `python -m unittest tests.test_examples tests.test_hourly -v`, `node --check docs/stream.js`, `node tests/check_stream.js`로 색인과 360개 파일을 확인한다. Node 22 이상을 권장한다.
 - GitHub Pages는 `main`의 `/docs`에서 배포된다. 공개 링크는 `https://ycanns.github.io/AReBIC/`을 사용하고 내부 파일은 상대 경로와 오프라인 열기를 유지한다. `node --check docs/viewer.js` 후 브라우저에서 세 도로망과 11개 예제 전환, 재생·탐색, 확대, 상충 이동, McT7F9 비교표, 두 VA 비교 링크와 CSV, 로컬 JSON 열기를 확인한다. 사용자가 선택한 파일은 브라우저 밖으로 보내지 않는다.
 - 변경 파일과 `git diff --cached --check`를 검토한다. 실제 실행 결과와 추정치를 구분하고, VISSIM 수치 재현이나 실도로 안전을 근거 없이 주장하지 않는다.

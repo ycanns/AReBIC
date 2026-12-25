@@ -11,7 +11,7 @@ import xml.etree.ElementTree as ET
 
 from arebic.regional import _separate_lanes
 from arebic.simulation import Experiment
-from arebic.va_plans import PLANS, apply_plan, search
+from arebic.va_plans import EXTRA_PLANS, PLANS, apply_plan, search
 
 
 class LaneTimingTests(unittest.TestCase):
@@ -41,7 +41,7 @@ class LaneTimingTests(unittest.TestCase):
         self.assertEqual(before, ET.tostring(self.net.getroot()))
         with self.assertRaises(ValueError):
             apply_plan(self.net, self.path, "unknown")
-        for plan in PLANS[1:]:
+        for plan in PLANS[1:] + EXTRA_PLANS:
             with self.subTest(plan=plan):
                 apply_plan(self.net, self.path, plan)
                 self.assertEqual([p.get("state") for p in phases], original)
@@ -112,6 +112,37 @@ class SearchTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "Demand changed"):
                 search(self.experiment, self.directory)
         self.assertFalse((self.directory / "optimization.json").exists())
+
+    def test_extension_only_after_all_original_timings_fail(self):
+        def screen(exp, path):
+            path.mkdir()
+            (path / "demand.rou.xml").write_text("<routes/>")
+            plan = exp.regional_plan
+            safe = plan in ("demand-10", "demand-15")
+            return dict(plan=plan, feasible=safe, collisions=int(not safe), teleports=0,
+                        total_delay_s=20 if plan == "demand-10" else 10,
+                        system_time_s=100, arrived=3)
+
+        with patch("arebic.va_plans._evaluate", side_effect=screen):
+            report = search(self.experiment, self.directory)
+        self.assertTrue(report["extended"])
+        self.assertEqual(report["best_plan"], "demand-15")
+        self.assertEqual({r["plan"] for r in report["results"]}, set(PLANS + EXTRA_PLANS))
+        self.assertTrue(all(r["rank"] is None for r in report["results"] if r["collisions"]))
+
+    def test_no_unsafe_fallback_even_after_extension(self):
+        def screen(exp, path):
+            path.mkdir()
+            (path / "demand.rou.xml").write_text("<routes/>")
+            return dict(plan=exp.regional_plan, feasible=False, collisions=1, teleports=0,
+                        total_delay_s=10, system_time_s=100, arrived=2)
+
+        with patch("arebic.va_plans._evaluate", side_effect=screen):
+            with self.assertRaisesRegex(RuntimeError, "No VA plan"):
+                search(self.experiment, self.directory)
+        report = json.loads((self.directory / "optimization.json").read_text())
+        self.assertIsNone(report["best_plan"])
+        self.assertEqual(len(report["results"]), len(PLANS + EXTRA_PLANS))
 
     def test_paired_district_search_with_spawned_sumo(self):
         report = search(self.experiment, self.directory, workers=3)

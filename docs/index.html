@@ -4,12 +4,13 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>SUMO + AReBIC</title>
-  <link rel="stylesheet" href="style.css?v=2639cd4fc2ab">
+  <link rel="stylesheet" href="style.css?v=e4a2b91a8230">
   <script defer src="demo.js?v=36dc2ae6a4da"></script>
-  <script defer src="hour.js?v=c1151e5ae7fb"></script>
+  <script defer src="hour.js?v=100e5b982e34"></script>
   <script defer src="stream.js?v=048915e6b327"></script>
   <script defer src="comparison.js?v=f8cdfc81ab63"></script>
-  <script defer src="viewer.js?v=82282e158475"></script>
+  <script defer src="prior.js?v=90b724af5ddf"></script>
+  <script defer src="viewer.js?v=b82b9c6fbdb9"></script>
 </head>
 <body>
   <header>
@@ -70,7 +71,7 @@
       <section class="player" aria-label="SUMO 주행 기록">
         <div id="junctionControls" hidden>
           <label for="junction">교차로 확대</label>
-          <select id="junction" aria-label="신호 교차로 선택"></select>
+          <select id="junction" aria-label="교차로 선택"></select>
           <button id="busy" type="button" title="현재 시각에 반경 75 m 안에 차량이 가장 많은 신호 교차로를 확대합니다">
             <svg width="17" height="17" viewBox="0 0 20 20" aria-hidden="true">
               <circle cx="10" cy="10" r="6.5"/>
@@ -87,6 +88,7 @@
           <div class="legend">
             <span>커넥티드 차량</span><span>일반 차량</span><span id="grantKey">진입 허가</span>
             <span id="junctionKey" hidden>신호 교차로</span>
+            <span id="priorityKey" hidden>우선통행 교차로</span>
           </div>
           <span class="north" aria-label="북쪽">N</span>
           <div class="zoom">
@@ -133,6 +135,42 @@
             <option value="32">32×</option>
           </select>
         </fieldset>
+        <section id="junctionReport" aria-labelledby="junctionScope" hidden>
+          <div class="reportHeading">
+            <h2 id="junctionScope"></h2>
+            <span id="reportRun"></span>
+          </div>
+          <p id="priorityNote" hidden></p>
+          <details id="priorClip" hidden>
+            <summary>수정 전 충돌 장면 보기</summary>
+            <p id="priorSource"></p>
+            <canvas id="priorCanvas" aria-label="수정 전 AReBIC 주행 기록에서 충돌 차량 두 대의 움직임"></canvas>
+            <div class="priorSpeeds">
+              <span id="priorA"></span>
+              <span id="priorB"></span>
+            </div>
+            <div class="priorControls">
+              <button type="button" id="priorToggle">재생</button>
+              <input id="priorSlider" type="range" min="0" max="1" step="1" value="0" aria-label="수정 전 충돌 기록 시점">
+              <span id="priorTime"></span>
+            </div>
+            <p>붉은 원은 충돌 위치입니다. 충돌 전 8초간의 SUMO 궤적을 0.5초 간격으로 표시하며 마지막 시점의 두 차량은 충돌 로그의 위치와 속도로 그렸습니다.</p>
+          </details>
+          <div id="entryStats" hidden>
+            <div class="entryCounts">
+              <b id="stopRate"></b>
+              <span id="entryCount"></span>
+              <span id="afterStop"></span>
+              <span id="withoutStop"></span>
+            </div>
+            <p id="entryStatus"></p>
+            <details>
+              <summary>정지 판정 기준과 집계 범위</summary>
+              <p>차량이 진입 차로 끝에서 30.48 m 이내에 처음 관측된 시점부터 진입 직전까지 속도가 한 번이라도 0.1 m/s 이하이면 정지로 봅니다.</p>
+              <p>정지율은 정지선 통과 건수 중 정지 후 진입한 비율입니다. 종료 시 미진입 차량과 관측이 중단된 건은 분모에서 제외합니다. 한 차량이 여러 교차로에 진입하면 각각 한 건으로 셉니다.</p>
+            </details>
+          </div>
+        </section>
       </section>
       <aside>
         <section class="stats">
@@ -291,7 +329,8 @@
     <section class="guide">
       <h2>주행 기록 읽기</h2>
       <p id="method"></p>
-      <p>신호 교차로 목록에서 번호를 고르거나 지도의 원을 누르면 해당 교차로로 이동합니다. <b>차량 많은 곳</b>은 현재 시각에 반경 75 m 안에 차량이 가장 많은 신호 교차로를 찾아줍니다.</p>
+      <p>목록에서 번호를 고르거나 지도에 표시된 교차로를 누르면 확대됩니다. 파란 원은 신호 교차로입니다. <span id="priorityGuide" hidden>보라색 마름모는 VA 전체망에서 연결부를 보정한 우선통행 교차로입니다. </span><b>차량 많은 곳</b>은 현재 시각에 반경 75 m 안에 차량이 가장 많은 신호 교차로를 찾아줍니다.</p>
+      <p id="stopGuide" hidden>지도 아래의 진입 전 정지율은 재생 중인 방식의 시드 1 전체 기록을 사용합니다. 신호 교차로를 선택하면 해당 지점의 진입 기록을, 전체 보기에서는 모든 신호 교차로의 합계를 표시합니다. <b>교차로별 정지 기록</b>에서 시드 1~3의 결과를 내려받을 수 있습니다.</p>
       <p>휠, 두 손가락, +와 − 버튼으로 확대·축소하고 지도를 끌어 이동하세요. 차량에 마우스를 올리면 번호와 속도가 보입니다. 차량을 누르면 이동을 따라가고, ×나 Esc를 누르면 추적을 종료합니다. 전체 보기 버튼으로 도로망을 한눈에 볼 수 있습니다.</p>
       <p>쉼표(,)와 마침표(.) 키로 이전·다음 기록을 한 시점씩 볼 수 있습니다. VA 예제는 0.5초 간격입니다. 재생 중에는 두 기록 사이의 차량 위치를 보간합니다. 넓은 지역을 볼 때는 차량을 점으로 표시합니다. CV 비율은 차량을 커넥티드 차량으로 설정할 확률입니다.</p>
       <p>현재 차량 상태는 화면 밖 차량을 포함합니다. 전체 실행 결과에서 통행 시간과 대기 시간은 도착한 차량만으로 계산합니다.</p>

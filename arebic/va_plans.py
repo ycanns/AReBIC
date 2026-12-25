@@ -16,6 +16,9 @@ import xml.etree.ElementTree as ET
 
 
 PLANS = ("fixed", "uniform-8", "uniform-16", "demand-8", "demand-12", "demand-16")
+# Only used when all six original timings fail the collision/teleport check.
+# Complete the integer demand-weighted grid from 6 through 16 seconds.
+EXTRA_PLANS = tuple(f"demand-{g}" for g in (6, 7, 9, 10, 11, 13, 14, 15))
 MIN_GREEN = 5
 OBJECTIVE = (
     "Minimize insertion delay plus SUMO time loss for all trips through the horizon. "
@@ -55,7 +58,7 @@ def _allocate(weights, mean):
 
 def apply_plan(net: ET.ElementTree, demand_path: Path, plan: str) -> None:
     """Adjust green durations in memory after regional._separate_lanes."""
-    if plan not in PLANS:
+    if plan not in PLANS + EXTRA_PLANS:
         raise ValueError(f"Unknown VA signal plan {plan!r}")
     if plan == "fixed":
         return
@@ -103,29 +106,42 @@ def _rank(row):
 
 
 def search(experiment, directory: Path, *, workers: int = 1) -> dict:
-    """Evaluate six plans using identical demand, saving every candidate."""
-    from .optimize import _publish
-
+    """Keep the original six plans whenever at least one qualifies."""
     if experiment.network not in ("district", "va"):
         raise ValueError("VA plan selection requires --network va or district")
     if type(workers) is not int or workers < 1:
         raise ValueError("workers must be a positive integer")
-    trials = [replace(experiment, mode="fixed", backend="cpu", regional_plan=plan,
-                      ssam=False, ssam_only=False, safety=False) for plan in PLANS]
-    for trial in trials:
-        trial.validate()
+
+    def evaluate(plans):
+        trials = [replace(experiment, mode="fixed", backend="cpu", regional_plan=plan,
+                          ssam=False, ssam_only=False, safety=False) for plan in plans]
+        for trial in trials:
+            trial.validate()
+        paths = [directory / plan for plan in plans]
+        if workers == 1:
+            return list(map(_evaluate, trials, paths))
+        with ProcessPoolExecutor(max_workers=workers, mp_context=get_context("spawn")) as pool:
+            return list(pool.map(_evaluate, trials, paths))
+
     directory = Path(directory).resolve()
     if directory.exists() and any(directory.iterdir()):
         raise ValueError(f"Use an empty --output directory for optimization: {directory}")
     directory.mkdir(parents=True, exist_ok=True)
-    paths = [directory / plan for plan in PLANS]
     workers = min(workers, len(PLANS))
-    if workers == 1:
-        rows = list(map(_evaluate, trials, paths))
-    else:
-        with ProcessPoolExecutor(max_workers=workers, mp_context=get_context("spawn")) as pool:
-            rows = list(pool.map(_evaluate, trials, paths))
+    rows = evaluate(PLANS)
+    if not any(row["feasible"] for row in rows):
+        rows.extend(evaluate(EXTRA_PLANS))
+    return rank_candidates(directory, rows, workers)
 
+
+def rank_candidates(directory, rows, workers):
+    """Check the complete ordered screening set before selecting a timing."""
+    from .optimize import _publish
+
+    expected = PLANS if any(r["feasible"] for r in rows[:len(PLANS)]) else PLANS + EXTRA_PLANS
+    if tuple(row["plan"] for row in rows) != expected:
+        raise ValueError("Unexpected screening candidates or order")
+    paths = [directory / plan for plan in expected]
     demand = (paths[0] / "demand.rou.xml").read_bytes()
     digest = sha256(demand).hexdigest()
     for i, (row, path) in enumerate(zip(rows, paths), 1):
@@ -136,7 +152,7 @@ def search(experiment, directory: Path, *, workers: int = 1) -> dict:
     for rank, row in enumerate(rows, 1):
         row["rank"] = rank if row["feasible"] else None
     best = rows[0] if rows[0]["feasible"] else None
-    report = dict(objective=OBJECTIVE, workers=workers, demand_sha256=digest,
+    report = dict(objective=OBJECTIVE, workers=workers, extended=len(rows) > len(PLANS), demand_sha256=digest,
                   results=rows, best=best, best_plan=best["plan"] if best else None)
     _publish(directory, report)
     if not best:

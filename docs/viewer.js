@@ -22,7 +22,12 @@ let data, speeds, nextCars, width, height, scale;
 let frame = 0, zoom = 1, playing = false, clock = 0, previousTick, animation;
 let targets = [], drag, redraw, followed = null;
 let focus, bounds, roadPath, maxZoom, fitScale, roadLines, detail;
-let junctions = [], markers = [], selectedJunction = null;
+let junctions = [], signals = [], markers = [], selectedJunction = null;
+const priorityChanges = new Map([
+  ["32", "우측 분기 연결부를 두 차로 폭인 7 m만큼 오른쪽으로 옮겨 도로망 변환 중 생긴 교차를 없앴습니다."],
+  ["82", "두 분기 경로가 아직 갈라지지 않은 교차로 내부 직진 차로에서만 승용차의 오른쪽 차로 변경을 제한했습니다."],
+  ["335", "교차로 내부의 대기 공간이 짧아 v546에서 회전하는 두 경로 모두 교차로 진입 전에 양보하도록 바꿨습니다."]
+]);
 const pointers = new Map();
 let readGeneration = 0, buffering = false, pooled = false;
 let scrubTimer;
@@ -85,6 +90,32 @@ function visibleRoads() {
   return detail;
 }
 
+function prepareJunctions(nodes, priorityNodes) {
+  const points = list => Array.isArray(list) ? list.filter(n => n && Number.isFinite(n.x) && Number.isFinite(n.y)
+    && (Number.isInteger(n.id) || typeof n.id === "string"))
+    .map(n => ({id: String(n.id), x: n.x, y: n.y})).sort((a, b) => Number(a.id) - Number(b.id)) : [];
+  signals = points(nodes);
+  const priority = points(priorityNodes).filter(n => priorityChanges.has(n.id))
+    .map(n => ({...n, priority: true}));
+  junctions = [...signals, ...priority];
+  const menu = el("junction");
+  menu.replaceChildren(new Option("전체 보기 · " + junctions.length + "곳", ""));
+  for (const [label, group] of [["신호 교차로 " + signals.length + "곳", signals],
+                               ["분석한 우선통행 교차로", priority]]) {
+    if (!group.length) continue;
+    const section = document.createElement("optgroup");
+    section.label = label;
+    for (const node of group) section.append(new Option(node.id + "번 교차로", node.id));
+    menu.append(section);
+  }
+  el("junctionControls").hidden = !junctions.length;
+  el("priorityGuide").hidden = !priority.length;
+  el("stopGuide").hidden = !data.stops || demos !== bundled || !signals.length;
+  selectedJunction = junctions.find(n => n.id === selectedJunction?.id) ?? null;
+  if (selectedJunction) menu.value = selectedJunction.id;
+  showJunctionReport();
+}
+
 // SUMO y coordinates increase northward. Only show the packaged road markings
 // on local files if the underlying geometry matches the shipped road network.
 function prepareMap() {
@@ -93,14 +124,8 @@ function prepareMap() {
   const sameMap = demos === bundled || (reference && JSON.stringify(reference.lanes) === JSON.stringify(data.lanes));
   const markings = sameMap && window.AREBIC_MARKINGS?.[network];
   const nodes = data.junctions ?? (sameMap && window.AREBIC_JUNCTIONS?.[network]);
-  junctions = Array.isArray(nodes) ? nodes.filter(n => n && Number.isFinite(n.x) && Number.isFinite(n.y)
-    && (Number.isInteger(n.id) || typeof n.id === "string")).sort((a, b) => Number(a.id) - Number(b.id)) : [];
-  const menu = el("junction");
-  menu.replaceChildren(new Option("신호 교차로 " + junctions.length + "곳", ""));
-  junctions.forEach((node, i) => menu.add(new Option(node.id + "번 교차로", i)));
-  el("junctionControls").hidden = !junctions.length;
-  selectedJunction = junctions.find(n => n.id === selectedJunction?.id) ?? null;
-  if (selectedJunction) menu.value = String(junctions.indexOf(selectedJunction));
+  const priority = network === "va" && demos === bundled && window.AREBIC_HOUR?.maps?.va?.priority;
+  prepareJunctions(nodes, priority);
   roadLines = {
     lanes: data.lanes.map(lineBounds),
     dividers: (markings?.dividers || []).map(lineBounds),
@@ -118,6 +143,53 @@ function prepareMap() {
   bounds = {left, right, bottom, top, center: [(left + right) / 2, (bottom + top) / 2]};
 }
 
+// This diagnostic is always for the entire displayed seed, never a moving
+// window or the three-seed comparison. Sum the counts before taking ratios.
+function showJunctionReport() {
+  const panel = el("junctionReport");
+  panel.hidden = true;
+  priorReplay.select(selectedJunction?.priority ? selectedJunction.id : null);
+  if (demos !== bundled || networkOf(data) === "single") return;
+  const node = selectedJunction;
+  el("priorityNote").hidden = !node?.priority;
+  el("entryStats").hidden = Boolean(node?.priority);
+  if (node?.priority) {
+    el("junctionScope").textContent = node.id + "번 우선통행 교차로";
+    el("reportRun").textContent = "세 방식 공통 · 신호 없이 우선통행";
+    el("priorityNote").textContent = priorityChanges.get(node.id);
+    panel.hidden = false;
+    return;
+  }
+  if (!data.stops || !signals.length) return;
+  const totals = {entries: 0, stopped: 0, rolling: 0, pending: 0, pending_stopped: 0, interrupted: 0};
+  for (const signal of node ? [node] : signals) {
+    const row = data.stops[signal.id];
+    for (const key of Object.keys(totals)) {
+      if (!Number.isInteger(row?.[key]) || row[key] < 0) return;
+      totals[key] += row[key];
+    }
+  }
+  const {entries, stopped, rolling, pending, pending_stopped, interrupted} = totals;
+  if (entries !== stopped + rolling || pending_stopped > pending) return;
+  const count = n => n.toLocaleString("ko-KR") + "건";
+  const percent = entries ? 100 * stopped / entries : null;
+  const rate = percent === null ? "–" : percent > 99.9 && rolling ? "99.9% 초과"
+    : percent < 0.1 && stopped ? "0.1% 미만" : percent.toFixed(1) + "%";
+  el("junctionScope").textContent = node ? node.id + "번 신호 교차로" : "전체 신호 교차로 " + signals.length + "곳";
+  el("reportRun").textContent = modeTitle(data) + " · 시드 " + data.seed + " · 전체 " +
+    (data.duration === 3600 ? "1시간" : data.duration + "초");
+  el("stopRate").textContent = "진입 전 정지율 " + rate;
+  el("entryCount").textContent = "정지선 통과 " + count(entries);
+  el("afterStop").textContent = "정지 후 진입 " + count(stopped);
+  el("withoutStop").textContent = "무정지 진입 " + count(rolling);
+  const status = ["종료 시 미진입 " + count(pending) + (pending ? " (정지 이력 " + count(pending_stopped) + ")" : "")];
+  if (interrupted) status.push("관측 중단 " + count(interrupted));
+  const last = node && data.stops[node.id].last_entry_s;
+  if (entries && Number.isFinite(last)) status.push("마지막 진입 " + last.toLocaleString("ko-KR") + "초");
+  el("entryStatus").textContent = status.join(" · ");
+  panel.hidden = false;
+}
+
 function clearTracking() {
   followed = null;
   el("tracking").hidden = true;
@@ -126,8 +198,10 @@ function clearTracking() {
 }
 
 function clearJunction() {
+  if (!selectedJunction) return;
   selectedJunction = null;
   el("junction").value = "";
+  showJunctionReport();
 }
 
 function zoomFor(metres) {
@@ -138,7 +212,8 @@ function goToJunction(node) {
   clearTracking();
   chooseEvent(-1);
   selectedJunction = node;
-  el("junction").value = String(junctions.indexOf(node));
+  el("junction").value = node.id;
+  showJunctionReport();
   focus = [node.x, node.y];
   zoom = zoomFor(width < 500 ? 80 : 110);
   drawRoads();
@@ -146,9 +221,9 @@ function goToJunction(node) {
 
 function busyJunction() {
   const vehicles = data.frames[frame][2];
-  if (!vehicles?.length || !junctions.length) return;
+  if (!vehicles?.length || !signals.length) return;
   let best, peak = -1, minDistance = Infinity;
-  for (const node of junctions) {
+  for (const node of signals) {
     let count = 0, nearest = Infinity;
     for (const v of vehicles) {
       const dx = v[1] - node.x, dy = v[2] - node.y;
@@ -165,7 +240,7 @@ function busyJunction() {
   goToJunction(best);
 }
 
-// A shared link can open a specific signal or the busiest one at the initial
+// A shared link can open a junction or the busiest signal at the initial
 // playback time. Apply it only once, after the first trajectory chunk arrives.
 function openInitialJunction() {
   if (!initialJunction) return;
@@ -190,10 +265,7 @@ function zoomAt(factor, x = 0, y = 0) {
   const delta = (1 - zoom / next) / scale;
   focus = [focus[0] + x * delta, focus[1] - y * delta];
   zoom = next;
-  if (zoom === 1 || x || y) {
-    clearTracking();
-    clearJunction();
-  }
+  if (zoom === 1 || x || y) clearTracking();
   drawRoads();
 }
 
@@ -217,6 +289,10 @@ function drawRoads(repaint = true) {
   if (zoom === 1) focus = [...bounds.center];
   focus[0] = Math.max(left, Math.min(right, focus[0]));
   focus[1] = Math.max(bottom, Math.min(top, focus[1]));
+  // Keep the selected junction's report while inspecting its lanes.
+  if (selectedJunction && (zoom === 1 || scale < 0.75 ||
+      Math.abs(selectedJunction.x - focus[0]) * scale > width / 2 ||
+      Math.abs(selectedJunction.y - focus[1]) * scale > height / 2)) clearJunction();
   const dpi = Math.min(window.devicePixelRatio || 1, 3, 8192 / Math.max(width, height));
   for (const canvas of [roads, cars]) {
     if (canvas.width !== Math.round(width * dpi)) canvas.width = Math.round(width * dpi);
@@ -276,7 +352,8 @@ function drawRoads(repaint = true) {
       if (Math.abs(x) < width / 2 + 8 && Math.abs(y) < height / 2 + 8) markers.push({x, y, node});
     }
   }
-  el("junctionKey").hidden = !markers.length;
+  el("junctionKey").hidden = !markers.some(marker => !marker.node.priority);
+  el("priorityKey").hidden = !markers.some(marker => marker.node.priority);
   c.font = "11px ui-monospace, monospace";
   if (single) drawJunction(c, line);
   const x = 20 - width / 2, y = height / 2 - 20;
@@ -341,14 +418,13 @@ function position(car, fraction) {
 }
 
 function follow(id) {
-  clearJunction();
   clearTracking();
   followed = id;
   zoom = Math.max(zoom, zoomFor(85));
   drawRoads();
 }
 
-function drawCar(c, length, w, cv, grant, tracked) {
+function drawCar(c, length, w, cv, grant, tracked, bodyColor) {
   const box = (x, y, width, height, radius) => {
     c.beginPath();
     if (c.roundRect) c.roundRect(x, y, width, height, radius);
@@ -366,7 +442,7 @@ function drawCar(c, length, w, cv, grant, tracked) {
     box(-w / 2 - 2, -2, w + 4, length + 4, 3);
     c.stroke();
   }
-  c.fillStyle = cv ? "#60f0d5" : "#e9edef";
+  c.fillStyle = bodyColor || (cv ? "#60f0d5" : "#e9edef");
   box(-w / 2, 0, w, length, w * 0.26);
   c.fill();
   if (length < 9) return;
@@ -441,10 +517,20 @@ function drawCars() {
   for (const {x, y, node} of markers) {
     const labels = scale >= 0.25;
     c.beginPath();
-    c.arc(x, y, labels ? 13 : 4.5, 0, Math.PI * 2);
-    c.fillStyle = labels ? "#0a2d45df" : "#0a2d4550";
+    if (node.priority) {
+      const r = labels ? 17 : 6;
+      c.moveTo(x, y - r);
+      c.lineTo(x + r, y);
+      c.lineTo(x, y + r);
+      c.lineTo(x - r, y);
+      c.closePath();
+      c.fillStyle = "#34264bdf";
+    } else {
+      c.arc(x, y, labels ? 13 : 4.5, 0, Math.PI * 2);
+      c.fillStyle = labels ? "#0a2d45df" : "#0a2d4550";
+    }
     c.fill();
-    c.strokeStyle = "#94c6ff";
+    c.strokeStyle = node.priority ? "#d6b2ff" : "#94c6ff";
     c.lineWidth = 1.5;
     c.stroke();
     if (labels) {
@@ -1101,8 +1187,9 @@ el("toggle").onclick = () => {
 };
 el("junction").onchange = event => {
   const value = event.target.value;
-  if (value === "") zoomAt(0);
-  else goToJunction(junctions[Number(value)]);
+  const node = junctions.find(n => n.id === value);
+  if (node) goToJunction(node);
+  else zoomAt(0);
 };
 el("busy").onclick = busyJunction;
 el("incident").onchange = event => {
@@ -1166,7 +1253,6 @@ el("file").onchange = async event => {
 function pan(dx, dy) {
   if (!data || zoom === 1) return;
   clearTracking();
-  clearJunction();
   focus[0] -= dx / scale;
   focus[1] += dy / scale;
   if (!redraw) redraw = requestAnimationFrame(() => {
@@ -1236,7 +1322,7 @@ function inspect(point) {
   cars.classList.toggle("target", Boolean(node || car));
   label.hidden = followed !== null || (!node && !car);
   if (!label.hidden) {
-    label.textContent = node ? "교차로 " + node.id + " 확대"
+    label.textContent = node ? node.id + (node.priority ? "번 우선통행 교차로 확대" : "번 신호 교차로 확대")
       : (car[5] ? "CV " : "일반 ") + car[2] + " · " + (car[3] * 3.6).toFixed(1) + " km/h" +
         (car[4] && data.mode === "arebic" ? " · 진입 허가" : "") + " · 눌러서 추적";
   }
@@ -1288,9 +1374,129 @@ cars.onpointerleave = () => {
   el("vehicle").hidden = true;
   cars.classList.remove("target");
 };
+// Archived collision excerpts have their own geometry, raw SUMO timestamps
+// and timer. Never interpolate through a contact or alter the main replay.
+const priorReplay = (() => {
+  const box = el("priorClip"), canvas = el("priorCanvas");
+  const slider = el("priorSlider"), button = el("priorToggle");
+  const colors = ["#ffbf65", "#6ce6ff"];
+  let clip, lanes, timer;
+
+  function draw() {
+    if (!clip || !box.open || box.hidden || !canvas.clientWidth) return;
+    const i = Number(slider.value);
+    const [time, vehicles] = clip.frames[i];
+    const pair = [clip.first, clip.second].map(id => vehicles.find(v => v[0] === id));
+    const w = canvas.clientWidth, h = canvas.clientHeight;
+    const dpi = Math.min(3, window.devicePixelRatio || 1);
+    if (canvas.width !== Math.round(w * dpi)) canvas.width = Math.round(w * dpi);
+    if (canvas.height !== Math.round(h * dpi)) canvas.height = Math.round(h * dpi);
+    const c = canvas.getContext("2d");
+    // Include both cars and the impact site, closing in as they approach.
+    const points = [[clip.x, clip.y], ...pair.filter(Boolean).map(v => [v[1], v[2]])];
+    const {left, right, top, bottom} = lineBounds(points);
+    const cx = (left + right) / 2, cy = (bottom + top) / 2;
+    const m = Math.min(h / 60, (w - 40) / (right - left + 12), (h - 40) / (top - bottom + 12));
+    const px = x => w / 2 + (x - cx) * m, py = y => h / 2 + (cy - y) * m;
+    c.setTransform(dpi, 0, 0, dpi, 0, 0);
+    c.clearRect(0, 0, w, h);
+    c.save();
+    c.translate(px(0), py(0));
+    c.scale(m, m);
+    c.lineJoin = c.lineCap = "round";
+    for (const [stroke, width] of [["#96b0ba", 3.5 + 1.2 / m], ["#354e5c", 3.4]]) {
+      c.strokeStyle = stroke;
+      c.lineWidth = width;
+      c.stroke(lanes);
+    }
+    c.restore();
+    c.strokeStyle = "#ff6d6d";
+    c.lineWidth = 2;
+    c.beginPath();
+    c.arc(px(clip.x), py(clip.y), Math.max(11, 3.8 * m), 0, Math.PI * 2);
+    c.stroke();
+    function paint(car, color) {
+      c.save();
+      c.translate(px(car[1]), py(car[2]));
+      c.rotate(car[3] * Math.PI / 180);
+      drawCar(c, 4.76 * m, 1.5 * m, false, false, false, color);
+      c.restore();
+    }
+    for (const car of vehicles) {
+      if (!pair.includes(car)) paint(car, "#aec1ca");
+    }
+    pair.forEach((v, n) => {
+      const speed = v ? (3.6 * v[4]).toFixed(1) + " km/h" : "기록 없음";
+      el(n ? "priorB" : "priorA").textContent = (n ? clip.second : clip.first) + " · " + speed;
+      if (!v) return;
+      paint(v, colors[n]);
+      const angle = v[3] * Math.PI / 180;
+      const x = px(v[1]) - 2.38 * m * Math.sin(angle), y = py(v[2]) + 2.38 * m * Math.cos(angle);
+      const labelX = Math.max(11, Math.min(w - 11, x + (n ? 24 : -24)));
+      const labelY = Math.max(11, Math.min(h - 11, y + (n ? 24 : -24)));
+      c.strokeStyle = c.fillStyle = colors[n];
+      c.lineWidth = 1.3;
+      c.beginPath();
+      c.moveTo(x, y);
+      c.lineTo(labelX, labelY);
+      c.stroke();
+      c.beginPath();
+      c.arc(labelX, labelY, 9, 0, Math.PI * 2);
+      c.fill();
+      c.textAlign = "center";
+      c.fillStyle = "#0d232e";
+      c.font = "bold 12px system-ui";
+      c.fillText(n ? "B" : "A", labelX, labelY + 4);
+    });
+    const caption = time + "초 · " + (time === clip.time ? "충돌 시각" : "충돌 " + (clip.time - time) + "초 전");
+    el("priorTime").textContent = caption;
+    slider.setAttribute("aria-valuetext", caption);
+  }
+
+  function pause() {
+    clearInterval(timer);
+    timer = null;
+    button.textContent = slider.value === slider.max ? "다시 재생" : "재생";
+    button.setAttribute("aria-label", "수정 전 기록 " + button.textContent);
+  }
+
+  function select(id) {
+    const next = id && window.AREBIC_PRIOR?.[id];
+    if (clip === next) return;
+    pause();
+    box.open = false;
+    clip = next;
+    box.hidden = !clip;
+    if (!clip) return;
+    lanes = pathFor(clip.lanes.map(lineBounds));
+    slider.max = clip.frames.length - 1;
+    slider.value = 0;
+    el("priorSource").textContent = "수정 전 AReBIC 별도 기록 · " + id + "번 교차로 · 시드 " +
+      clip.seed + " · 충돌 " + clip.time + "초";
+  }
+
+  slider.oninput = () => { pause(); draw(); };
+  button.onclick = () => {
+    if (timer) return pause();
+    if (slider.value === slider.max) slider.value = 0;
+    button.textContent = "일시 정지";
+    button.setAttribute("aria-label", "수정 전 기록 일시 정지");
+    draw();
+    timer = setInterval(() => {
+      slider.value = Number(slider.value) + 1;
+      draw();
+      if (slider.value === slider.max) pause();
+    }, 500);
+  };
+  box.ontoggle = () => { pause(); draw(); };
+  new ResizeObserver(draw).observe(canvas);
+  document.addEventListener("visibilitychange", () => { if (document.hidden) pause(); });
+  return {select};
+})();
+
 document.addEventListener("keydown", event => {
   if (data && [",", "."].includes(event.key) && !event.altKey && !event.metaKey && !event.ctrlKey &&
-      !event.target.closest("select, input:not([type=range]), textarea, [contenteditable]")) {
+      !event.target.closest("#priorClip, select, input:not([type=range]), textarea, [contenteditable]")) {
     event.preventDefault();
     const index = frame + (event.key === "." ? 1 : -1);
     if (data.frames[index]) {

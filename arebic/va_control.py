@@ -14,6 +14,13 @@ from .controller import Admission, Approach, CHECKPOINTS, Scheduler, schedule
 from .va_geometry import load_junctions
 
 
+# Both VA vehicle types use SUMO's 2.50 m minimum gap. A link under
+# 16 m has little room for two 4.76 m cars, gaps and the stop-line offset.
+MIN_GAP_M = 2.5
+SHORT_EXIT_M = 16.0
+HALTED_M_S = 0.1
+
+
 class RegionalController:
     def __init__(self, path: Path, events, scheduler: Scheduler = schedule):
         self.nodes = load_junctions(path)
@@ -22,6 +29,11 @@ class RegionalController:
         self.incoming = {lane: j for j, node in self.nodes.items() for lane in node.incoming}
         self.internal = {lane: (j, i) for j, node in self.nodes.items()
                          for lane, i in node.internal.items()}
+        self.receivers = {(j, i): lane for j, node in self.nodes.items()
+                          for i, (lane, _) in node.receivers.items()}
+        self.exits = set(self.receivers.values())
+        self.short = {lane for node in self.nodes.values() for lane, length in
+                      node.receivers.values() if length < SHORT_EXIT_M}
         self.signals = {j: "r" * node.size for j, node in self.nodes.items()}
         self.counts = Counter()
         self.grants = Counter()
@@ -54,15 +66,26 @@ class RegionalController:
     def _observe(self, now, vehicles):
         approaches, crossing = defaultdict(list), defaultdict(set)
         blocked = {}
+        # Available space before the nearest downstream rear bumper. A
+        # moving vehicle on a long exit need not block a new reservation.
+        free = {}
         seen = set()
         for vid, data in vehicles.items():
             lane = data[tc.VAR_LANE_ID]
+            if lane in self.exits and (lane in self.short or data[tc.VAR_SPEED] < HALTED_M_S):
+                rear = data[tc.VAR_LANEPOSITION] - data[tc.VAR_LENGTH]
+                free[lane] = min(free.get(lane, rear), rear)
             if lane in self.internal:
                 j, index = self.internal[lane]
                 move = self.gates[j].active.get(vid)
                 if move is None or move.index != index:
                     raise RuntimeError(f"Unreserved VA entry at {j}/{index} by {vid} at {now}s")
                 crossing[j].add(vid)
+                # An in-flight vehicle has already claimed the short exit
+                # even when its front bumper has not reached that lane.
+                dst = self.receivers.get((j, index))
+                if dst in self.short:
+                    free[dst] = 0.
                 continue
             if lane not in self.incoming:
                 continue
@@ -103,6 +126,17 @@ class RegionalController:
         for key in self.first.keys() - seen:
             del self.first[key]
             self.stages.pop(key, None)
+        # Two adjacent gates can otherwise each grant a car that needs
+        # the other's full exit and indefinitely deny its occupants green.
+        # Defer that lane's head AND followers, retaining their FIFO times.
+        # Never revoke green from a moving vehicle. A halted head still
+        # upstream may re-queue. Internal and rear locks remain in crossing.
+        for j, pairs in approaches.items():
+            for lane, car in pairs:
+                dest = self.receivers.get((j, car.movement.index))
+                if (dest in free and free[dest] < car.length + MIN_GAP_M
+                        and not (car.vehicle in self.gates[j].active and car.speed >= HALTED_M_S)):
+                    blocked[lane] = min(car.distance, blocked.get(lane, car.distance))
         return {j: [car for lane, car in pairs if lane not in blocked or car.distance < blocked[lane]]
                 for j, pairs in approaches.items()}, crossing
 

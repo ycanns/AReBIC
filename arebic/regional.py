@@ -15,6 +15,22 @@ from .network import Network
 from .scenario import _write, write_config
 from .va_plans import apply_plan
 
+LANE_WIDTH = 3.5
+
+
+def _outer_branch(start, end):
+    """VA 32: keep connector 14603 beside both lanes of 14604.
+
+    SUMO spreads lanes to the right of the edge reference line. The two
+    outbound edges otherwise share the same starting reference point and
+    the rightmost lane cuts through both neighbours. Shift only the SUMO
+    drawing of the branch, never the source graph or the routing weights.
+    """
+    length = math.dist(start, end)
+    dx = (end[1] - start[1]) * 2 * LANE_WIDTH / length
+    dy = (start[0] - end[0]) * 2 * LANE_WIDTH / length
+    return [(round(x + dx, 3), round(y + dy, 3)) for x, y in (start, end)]
+
 
 def _selected(graph, network):
     if network == "va":
@@ -99,11 +115,12 @@ def _network(directory, graph, selected, netconvert):
         incoming[b] += 1
         outgoing[a] += 1
         attrs = {"from": str(a), "to": str(b)}
-        if interior:
-            points = [graph["nodes"][a], *interior, graph["nodes"][b]]
+        if interior or name == "c14603":
+            start, end = graph["nodes"][a], graph["nodes"][b]
+            points = _outer_branch(start, end) if name == "c14603" else [start, *interior, end]
             attrs["shape"] = " ".join(f"{x},{y}" for x, y in points)
         ET.SubElement(edges, "edge", attrs, id=name, numLanes=str(n),
-                      speed="13.888889", width="3.5")
+                      speed="13.888889", width=str(LANE_WIDTH))
     for i in sorted(incoming.keys() | outgoing.keys()):
         x, y = graph["nodes"][i]
         controlled = incoming[i] >= 3 and outgoing[i] >= 2
@@ -113,10 +130,15 @@ def _network(directory, graph, selected, netconvert):
         if a in selected and b in selected:
             turn = ET.SubElement(connections, "connection", {"from": a, "to": b},
                                  fromLane=str(x), toLane=str(y))
-            # Priority junction 335: the two lanes of v546 cross. SUMO's
-            # 5.72 m internal waiting pocket on the yielding movement is
-            # shorter than one car plus minGap. Yield before entering.
-            if (a, b, x, y) == ("v546", "v412", 1, 0):
+            # At 82 the diverging paths share their first few metres.
+            # A passenger car changing into the outer lane on the internal
+            # edge can overlap a car taking the fork. Leave approach and
+            # exit lane choices intact, as well as emergency access.
+            if (a, b, x, y) == ("v57", "v516", 1, 1):
+                turn.set("changeRight", "emergency")
+            # At 335 the two v546 turns cross. Neither 5.99 m nor 5.72 m
+            # holds a car plus its minGap (7.26 m). Yield before entry.
+            if (a, b, x, y) in {("v546", "v411", 0, 0), ("v546", "v412", 1, 0)}:
                 turn.set("contPos", "0")
     for tag, element in (("nod", nodes), ("edg", edges), ("con", connections)):
         _write(element, directory / f"network.{tag}.xml")

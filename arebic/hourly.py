@@ -24,6 +24,7 @@ from .assessment import replay_conflicts
 from .comparison import COLUMNS, POLICIES, pool_trials, verify_region
 from .examples import version_assets
 from .ssam import export_trj, _FORMAT, _DIMENSIONS, _TIMESTEP, _VEHICLE
+from . import stops
 
 BLOCK = 120  # half-second ticks
 # SUMO vehicle ID (high bit CV), first tick, length, x, y, heading/grant, speed.
@@ -165,6 +166,9 @@ def geometry(directory):
     ids = {program.get("id") for program in net.findall("tlLogic")}
     nodes = [dict(id=node.get("id"), x=float(node.get("x")), y=float(node.get("y")))
              for node in net.findall("junction") if node.get("id") in ids]
+    priority = [dict(id=node.get("id"), x=float(node.get("x")), y=float(node.get("y")))
+                for node in net.findall("junction[@type='priority']")
+                if node.get("id") in {"32", "82", "335"}]
     approaches = {(c.get("from"), c.get("fromLane")) for c in net.findall("connection[@tl]")}
     dividers, stops, lanes = [], [], []
     for edge in net.findall("edge"):
@@ -183,7 +187,7 @@ def geometry(directory):
                 half = float(lane.get("width", "3.5")) / 2
                 stops.append([[round(x + (y - b) * w / d, 2), round(y - (x - a) * w / d, 2)]
                               for w in (-half, half)])
-    return dict(junctions=nodes, center=[(x0 + x1) / 2, (y0 + y1) / 2],
+    return dict(junctions=nodes, priority=priority, center=[(x0 + x1) / 2, (y0 + y1) / 2],
                 lanes=lanes, markings=dict(dividers=dividers, stops=stops))
 
 
@@ -215,7 +219,7 @@ def publish(root: Path, docs: Path):
     with TemporaryDirectory(dir=root) as temp:
         stage = Path(temp)
         for network, count in (("va", 17071), ("district", 6494)):
-            results, plans = [], []
+            results, plans, observations = [], [], []
             for seed in (1, 2, 3):
                 directory = root / network / f"seed-{seed}"
                 search = directory / "search"
@@ -233,6 +237,14 @@ def publish(root: Path, docs: Path):
                         raise ValueError("Incomplete SUMO collision log")
                     collisions.extend(dict(e, network=network, seed=seed, policy=row["policy"])
                                       for e in events)
+                    entries = stops.report(directory / row["policy"])
+                    if (len(entries) != row["regional"]["signals"] or
+                            any(e["demand_sha256"] != row["demand_sha256"] or
+                                e["seed"] != seed or e["policy"] != row["policy"] or
+                                e["network"] != network or e["entries"] != e["stopped"] + e["rolling"]
+                                for e in entries)):
+                        raise ValueError("Inconsistent junction observations")
+                    observations.extend(entries)
                 for candidate in selection["results"]:
                     plans.append(dict(candidate, selected=candidate["plan"] == selection["best_plan"]))
                 results.extend(rows)
@@ -244,9 +256,12 @@ def publish(root: Path, docs: Path):
                 directory = first / policy
                 key = network if policy == "fixed" else f"{network}_{policy}"
                 packed = pack(directory, stage / "tracks")
-                data["records"][key] = dict(record(directory, packed), pooled=total)
+                visits = {r["junction"]: {k: r[k] for k in stops.FIELDS}
+                          for r in observations if r["seed"] == 1 and r["policy"] == policy}
+                data["records"][key] = dict(record(directory, packed), pooled=total, stops=visits)
 
             _table(stage / f"{network}-trials.csv", COLUMNS, results)
+            stops.save(observations, stage / f"{network}-stops.csv")
             _table(stage / f"{network}-signals.csv",
                    ("network", "seed", "plan", "feasible", "selected", "requested",
                     "arrived", "total_delay_s", "delay_per_request_s", "vehicle_km",

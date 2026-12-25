@@ -60,8 +60,8 @@ class Experiment:
         if self.network not in ("single", "district", "va"):
             raise ValueError("Unknown network")
         if self.selected_plan or self.regional_plan != "fixed":
-            from .va_plans import PLANS
-            if self.network == "single" or self.mode != "fixed" or self.regional_plan not in PLANS:
+            from .va_plans import PLANS, EXTRA_PLANS
+            if self.network == "single" or self.mode != "fixed" or self.regional_plan not in PLANS + EXTRA_PLANS:
                 raise ValueError("Regional timing plans require fixed operation on va or district")
         if (len(self.greens) != 4 or len(self.min_greens) != 4
                 or any(type(t) is not int for t in (*self.greens, *self.min_greens))

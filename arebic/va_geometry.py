@@ -1,7 +1,7 @@
 """Build independent AReBIC movement maps for the VA signalized junctions."""
 
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import math
 from pathlib import Path
 import xml.etree.ElementTree as ET
@@ -21,6 +21,7 @@ class Junction:
     internal: dict[str, int]  # every internal lane part -> signal link index
     incoming: dict[str, float]  # controlled approach lane -> length (m)
     outgoing: frozenset[str]
+    receivers: dict[int, tuple[str, float]] = field(default_factory=dict)  # index -> lane, length
 
 
 def _trace(lanes, parts):
@@ -151,9 +152,11 @@ def _junction(node, size, connections, lanes, via):
         detector = detectors.setdefault(src, len(detectors) + 1)
         movements[src, target].append(Movement(i, detector, turn, _cells(traces[i], grid),
                                                speed, frozenset(foes[i])))
+    receivers = {i: (dst, float(lanes[dst]["length"])) for i, (src, dst, request, speed, turn)
+                 in links.items()}
     return Junction(jid, size, {key: tuple(group) for key, group in movements.items()}, internal,
                     {src: float(lanes[src]["length"]) for src in detectors},
-                    frozenset(link[1] for link in links.values()))
+                    frozenset(link[1] for link in links.values()), receivers)
 
 
 def load_junctions(path: Path) -> dict[str, Junction]:

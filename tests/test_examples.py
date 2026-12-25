@@ -6,6 +6,7 @@ import hashlib
 import json
 from pathlib import Path
 import unittest
+from arebic.va_plans import PLANS, EXTRA_PLANS
 
 
 def load(name, variable):
@@ -41,7 +42,8 @@ class ReplayTests(unittest.TestCase):
             rows = self.table(f"{network}-trials.csv")
             plans = self.table(f"{network}-signals.csv")
             self.assertEqual(len(rows), 9)
-            self.assertEqual(len(plans), 18)
+            self.assertEqual({p["network"] for p in plans}, {network})
+            self.assertEqual({p["seed"] for p in plans}, {"1", "2", "3"})
             self.assertEqual({r["network"] for r in rows}, {network})
             for seed in ("1", "2", "3"):
                 group = [r for r in rows if r["seed"] == seed]
@@ -50,7 +52,9 @@ class ReplayTests(unittest.TestCase):
                     self.assertEqual(len({r[key] for r in group}), 1, key)
                 self.assertRegex(group[0]["demand_sha256"], r"^[a-f0-9]{64}$")
                 candidates = [r for r in plans if r["seed"] == seed]
-                self.assertEqual(len({r["plan"] for r in candidates}), 6)
+                primary = [r for r in candidates if r["plan"] in PLANS]
+                extra = () if any(r["feasible"] == "True" for r in primary) else EXTRA_PLANS
+                self.assertCountEqual([r["plan"] for r in candidates], PLANS + extra)
                 self.assertEqual({r["demand_sha256"] for r in candidates}, {group[0]["demand_sha256"]})
                 best = min((r for r in candidates if r["collisions"] == r["teleports"] == "0"),
                            key=lambda r: float(r["total_delay_s"]))
@@ -88,7 +92,7 @@ class ReplayTests(unittest.TestCase):
     def test_page_loads_matching_versions(self):
         docs = Path(__file__).parents[1] / "docs"
         html = (docs / "index.html").read_text(encoding="utf8")
-        for asset in ("style.css", "viewer.js", "demo.js", "comparison.js", "hour.js", "stream.js"):
+        for asset in ("style.css", "viewer.js", "demo.js", "comparison.js", "hour.js", "stream.js", "prior.js"):
             version = hashlib.sha256((docs / asset).read_bytes()).hexdigest()[:12]
             self.assertIn(f'"{asset}?v={version}"', html, asset)
 
@@ -140,6 +144,8 @@ class ReplayTests(unittest.TestCase):
         records = self.regional
         for network in ("va", "district"):
             geometry = self.hour["maps"][network]
+            self.assertEqual({j["id"] for j in geometry["priority"]},
+                             {"32", "82", "335"} if network == "va" else set())
             self.assertEqual(len({j["id"] for j in geometry["junctions"]}), 51 if network == "va" else 11)
             self.assertTrue(geometry["markings"]["stops"])
             self.assertTrue(geometry["markings"]["dividers"])
@@ -153,6 +159,86 @@ class ReplayTests(unittest.TestCase):
                 self.assertEqual(s["ssam_per_1000_vehicle_km"],
                                  round(1000 * len(r["conflicts"]) / s["vehicle_km"], 3))
                 self.assertEqual(s["delay_per_request_s"], round(s["total_delay_s"] / s["requested"], 3))
+
+    def test_signal_stops_and_playback_use_same_observations(self):
+        for network in ("va", "district"):
+            records = self.table(network + "-stops.csv")
+            signals = {j["id"] for j in self.hour["maps"][network]["junctions"]}
+            self.assertEqual(len(records), len(signals) * 9)
+            for trial in self.table(network + "-trials.csv"):
+                policy = trial["policy"]
+                rows = [r for r in records if r["seed"] == trial["seed"] and r["policy"] == policy]
+                self.assertCountEqual([r["junction"] for r in rows], signals)
+                for r in rows:
+                    self.assertEqual(r["network"], network)
+                    self.assertEqual(r["demand_sha256"], trial["demand_sha256"])
+                    self.assertEqual(int(r["entries"]), int(r["stopped"]) + int(r["rolling"]))
+                    self.assertLessEqual(int(r["pending_stopped"]), int(r["pending"]))
+                    self.assertLessEqual(float(r["last_entry_s"]), float(trial["duration"]))
+                    if r["seed"] == "1":
+                        key = network if policy == "fixed" else network + "_" + policy
+                        item = self.regional[key]["stops"][r["junction"]]
+                        self.assertEqual({k: float(r[k]) for k in item}, item)
+
+    def test_priority_sites_have_no_remaining_collisions_in_published_trials(self):
+        for event in self.table("collisions.csv"):
+            if event["network"] == "va":
+                self.assertNotIn(event["lane"].split("_")[0], {":32", ":82", ":335"})
+
+    def test_prior_incident_clips_are_separate_and_end_at_logged_impact(self):
+        clips = load("prior.js", "AREBIC_PRIOR")
+        self.assertEqual(set(clips), {"32", "82", "335"})
+        for j, seed, t, a, b, va, vb in (
+                ("32", 1, 2398., "v389", "v8866", 14.08, 13.93),
+                ("82", 1, 1354.5, "v4398", "v1690", 0., 0.),
+                ("335", 2, 1662., "v7470", "v7336", 9.87, 2.49)):
+            clip = clips[j]
+            self.assertEqual((clip["id"], clip["seed"], clip["time"]), (j, seed, t))
+            self.assertEqual((clip["first"], clip["second"]), (a, b))
+            self.assertTrue(clip["lanes"])
+            self.assertEqual([s for s, _ in clip["frames"]], [t - 8 + i / 2 for i in range(17)])
+            for _, cars in clip["frames"]:
+                poses = {car[0]: car for car in cars}
+                self.assertEqual(len(poses), len(cars))
+                self.assertTrue({a, b}.issubset(poses))
+            self.assertEqual((poses[a][4], poses[b][4]), (va, vb))
+            self.assertEqual(poses[a][1:3], [clip["x"], clip["y"]])
+
+    def test_archived_and_current_comparisons_have_identical_demand(self):
+        trials = self.table("va-trials.csv")
+        old = self.table("va-stops-before.csv")
+        frozen = self.table("va-prior-plan.csv")
+        self.assertEqual((len(old), len(frozen)), (153, 3))
+        for row in frozen:
+            self.assertEqual(row["regional_plan"], "demand-8")
+            self.assertTrue(row["ssam_conflicts"])
+        for seed in ("1", "2", "3"):
+            prior = [r for r in old if r["seed"] == seed]
+            self.assertEqual(len({r["junction"] for r in prior}), 51)
+            self.assertEqual({r["policy"] for r in prior}, {"arebic"})
+            self.assertEqual(len([r for r in frozen if r["seed"] == seed]), 1)
+            self.assertEqual(len({r["demand_sha256"] for r in trials + old + frozen
+                                  if r["seed"] == seed}), 1)
+
+    def test_va_diagnostic_evidence(self):
+        rows = self.table("va-audit.csv")
+        self.assertEqual(Counter(r["stage"] for r in rows),
+                         {"after": 9, "before": 9, "geometry_only": 1})
+        for row in rows:
+            if row["stage"] == "geometry_only":
+                self.assertFalse(row["ssam_conflicts"])
+                continue
+            counts = sum(int(row[k]) for k in ("rear_end", "crossing", "lane_change"))
+            self.assertEqual(int(row["ssam_conflicts"]), counts)
+        for r in self.table("va-trials.csv"):
+            (match,) = (a for a in rows if a["stage"] == "after" and a["seed"] == r["seed"]
+                        and a["policy"] == r["policy"])
+            for k in ("arrived", "total_delay_s", "vehicle_km", "collisions", "teleports",
+                      "ssam_conflicts", "regional_plan", "demand_sha256"):
+                self.assertEqual(match[k], r[k])
+            if r["policy"] == "arebic":
+                for signal in ("228", "229"):
+                    self.assertGreaterEqual(float(match[f"last_grant_{signal}_s"]), 3596)
 
     def test_time_and_conflict_tradeoff(self):
         comparison = load("comparison.js", "AREBIC_COMPARISON")

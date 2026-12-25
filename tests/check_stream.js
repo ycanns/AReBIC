@@ -51,6 +51,12 @@ async function checkRecord(record) {
   if (!preview) {
     assert.equal(record.incidents.length, summary.collisions);
     assert.equal(record.pooled.requested, 3 * summary.requested);
+    assert.equal(Object.keys(record.stops).length, summary.network === "va" ? 51 : 11);
+    for (const site of Object.values(record.stops)) {
+      assert.equal(site.entries, site.rolling + site.stopped);
+      assert(site.last_entry_s >= 0 && site.last_entry_s <= summary.duration);
+      assert(site.pending >= site.pending_stopped);
+    }
   }
   let observed = 0, granted = 0, arrived = 0;
   for (let i = 0; i < frames.length; i++) {
