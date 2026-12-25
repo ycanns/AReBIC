@@ -10,6 +10,7 @@ from tempfile import TemporaryDirectory, mkdtemp
 from shutil import copytree
 
 from .assessment import check_ssam
+from .comparison import POLICIES, evaluate_region
 from .optimize import optimize
 from .simulation import Experiment, run
 
@@ -56,8 +57,6 @@ def main():
             ("unequipped", replace(base, penetration=0.0)),
             ("fixed", fixed),
             ("optimized", fixed),
-            ("va", replace(region, network="va", scale=0.25)),
-            ("district", replace(region, network="district", scale=0.50)),
         ):
             directory = Path(temp) / name
             if name == "optimized":
@@ -71,12 +70,26 @@ def main():
                 saved = Path(mkdtemp(prefix="check-", dir="runs")) / name
                 copytree(directory, saved)
                 raise RuntimeError(f"Inspect collisions or teleports in {saved}")
-            if experiment.network != "single":
-                # Sample once per second for the website. SSM and SSAM use every step.
-                record["frames"] = record["frames"][1::2]
-                record["replay_step"] = 2 * experiment.step
             print(name, s["arrived"], s["ssm_conflicts"], s["ssam_conflicts"], s["greens"])
             examples[name] = record
+        for network, scale in (("va", 0.25), ("district", 0.5)):
+            directory = Path(temp) / network
+            evaluate_region(replace(region, network=network, scale=scale), directory,
+                            workers=4, replay=True)
+            for policy in POLICIES:
+                name = network if policy == "fixed" else f"{network}_{policy}"
+                path = directory / policy / "replay.json"
+                record = json.loads(path.read_text(encoding="utf8"))
+                s = record["summary"]
+                if s["collisions"] or s["teleports"]:
+                    saved = Path(mkdtemp(prefix="check-", dir="runs")) / network
+                    copytree(directory, saved)
+                    raise RuntimeError(f"Inspect collisions or teleports in {saved}")
+                # Publish 1 Hz replays. Both safety engines see every 0.5 s sample.
+                record["frames"] = record["frames"][1::2]
+                record["replay_step"] = 2 * region.step
+                print(name, s["total_delay_s"], s["ssam_conflicts"], s["regional_plan"])
+                examples[name] = record
         payload = json.dumps(examples, separators=(",", ":"), allow_nan=False)
         output = Path(temp) / "demo.js"
         output.write_text("window.AREBIC_DEMOS=" + payload + ";\n", encoding="utf8")

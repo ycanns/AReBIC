@@ -1,10 +1,10 @@
 # SUMO + AReBIC
 
-[**주행 기록 비교하기**](https://ycanns.github.io/AReBIC/) · [모형과 MATLAB 이식 내역](MODEL.md) · [개발 지침](AGENTS.md)
+[**주행 기록 비교하기**](https://ycanns.github.io/AReBIC/?demo=va_arebic) · [**VA 부분망 비교**](https://ycanns.github.io/AReBIC/?demo=district_arebic) · [모형과 MATLAB 이식 내역](MODEL.md) · [개발 지침](AGENTS.md)
 
-AReBIC 단일 교차로와 VA 도로망의 교통·안전 실험을 **Python과 Eclipse SUMO**로 실행한다. 차량이 교차로에 접근하면 위치와 목적지에 따라 상충 지점의 점유 시간을 예측하고 커넥티드 차량(CV)의 속도와 차로별 진입 순서를 조정한다. 4개 접근로, 12개 진입 차로, 36개 이동 경로를 다룬다. MATLAB, VISSIM, 원본 연구 폴더 없이 실행할 수 있다.
+AReBIC 단일 교차로와 VA 도로망의 교통·안전 실험을 **Python과 Eclipse SUMO**로 실행한다. 차량이 교차로에 접근하면 위치와 목적지에 따라 상충 지점의 점유 시간을 예측하고 커넥티드 차량(CV)의 속도와 차로별 진입 순서를 조정한다. 단일 교차로는 36개 이동을 다루며, VA 전체망은 51개 신호 교차로에서 756개 이동을 제어한다. MATLAB, VISSIM, 원본 연구 폴더 없이 실행할 수 있다.
 
-**먼저 웹에서 보기** — 단일 교차로, VA 전체망, VA 부분망을 전환하고 단일 교차로에서 CV 보급률 100%, 50%, 0%와 두 고정 신호안을 비교할 수 있다. **상충 위치 보기**로 관심 사건의 시각과 위치를 찾는다. 웹은 실제 SUMO 주행 기록을 재생한다. 새로운 수요와 시드로 실험하려면 아래 명령으로 로컬에서 실행한다.
+**[웹 뷰어 열기](https://ycanns.github.io/AReBIC/)** — 단일 교차로, VA 전체망, VA 부분망을 전환하고 단일 교차로에서 CV 보급률 100%, 50%, 0%와 두 고정 신호안을 비교할 수 있다. VA 전체망과 부분망에서는 같은 교통수요로 고정 신호·최적화 신호·AReBIC의 지체와 안전지표를 비교한다. **상충 위치 보기**로 관심 사건의 시각과 위치를 찾는다. 웹은 실제 SUMO 주행 기록을 재생한다. 새로운 수요와 시드로 실험하려면 아래 명령으로 로컬에서 실행한다.
 
 ## 설치와 첫 실행
 
@@ -34,7 +34,7 @@ python -m arebic --gui --duration 300 --penetration 0.5 --scale 0.4 --output run
 
 | 옵션 | 기본값 | 의미 |
 |---|---:|---|
-| `--mode` | `arebic` | 차량별 속도와 진입 제어. `fixed`는 78초 고정 신호 |
+| `--mode` | `arebic` | 단일 교차로 기본값. VA는 기본 `fixed`, 예약 제어는 `--mode arebic` |
 | `--duration` | 120 | 실행할 정수 초. 3,610초가 원 실험 길이 |
 | `--step` | 0.5 | 관측 간격, 0.1, 0.2, 0.5, 1.0초 중 선택 |
 | `--seed` | 1 | 수요 생성과 SUMO의 난수 시드 |
@@ -50,15 +50,62 @@ python -m arebic --gui --duration 300 --penetration 0.5 --scale 0.4 --output run
 | `--network` | 도로망 | SUMO 도로 구간 | 신호 교차로 | 기본 제어 |
 |---|---|---:|---:|---|
 | `single` | 단일 교차로 | 8 | 1 | AReBIC 또는 4현시 고정 신호 |
-| `va` | VA 전체망 약 30 × 16 km | 678 | 51 | 진입 차로별 고정 신호 |
-| `district` | VA 북서부 밀집 구역과 진출입 도로 | 120 | 11 | 진입 차로별 고정 신호 |
+| `va` | VA 전체망 약 30 × 16 km | 678 | 51 | 차로별 고정 신호, 최적화 신호 또는 AReBIC |
+| `district` | VA 북서부 밀집 구역과 진출입 도로 | 120 | 11 | 차로별 고정 신호, 최적화 신호 또는 AReBIC |
 
 ```sh
 python -m arebic --network va --duration 300 --scale 0.25 --penetration 0.5 --safety --replay --output runs/va-demo
 python -m arebic --network district --duration 300 --scale 0.5 --penetration 0.5 --safety --replay --output runs/district-demo
 ```
 
-VA 두 모드는 원본 `va_area.inp`의 방향별 링크와 차로 연결, `1.fma`의 57개 존 간 첫 한 시간 통행량에서 만들었다. 전체망은 시간당 17,071대, 부분망은 6,494대를 배율 적용 전 기준으로 사용한다. 수요는 첫 한 시간만 발생한다. 신호 주기, 운전 행태, 경로 배정은 SUMO용 가정이다. CV 비율은 이 두 모드에서 차량 구분에만 쓰인다. 36개 이동을 전제로 하는 AReBIC 제어와 4현시 최적화는 단일 교차로에서 지원한다. [변환 과정과 한계](MODEL.md#va-도로망-변환)를 참고한다.
+VA 두 모드는 원본 `va_area.inp`의 방향별 링크와 차로 연결, `1.fma`의 57개 존 간 첫 한 시간 통행량에서 만들었다. 전체망은 시간당 17,071대, 부분망은 6,494대를 배율 적용 전 기준으로 사용한다. 수요는 첫 한 시간만 발생한다. 신호 주기, 운전 행태, 경로 배정은 SUMO용 가정이다. 단일 교차로의 4현시 신호안과 VA의 차로별 신호안은 별도로 탐색한다. [변환 과정과 한계](MODEL.md#va-도로망-변환)를 참고한다.
+
+## 동일 수요에서 세 방식 비교
+
+[VA 전체망 비교](https://ycanns.github.io/AReBIC/?demo=va_arebic) · [VA 부분망 비교](https://ycanns.github.io/AReBIC/?demo=district_arebic)
+
+재생 화면의 **동일 수요에서 제어 방식 비교**에서 고정 신호, 최적화 신호, AReBIC을 선택한다. 지도 위치와 재생 시각을 유지하며 전환할 수 있다. 화면은 시드 1의 300초 기록이다. 아래 명령은 같은 조건으로 각 방식의 궤적과 비교표를 만든다. [SSAM 콘솔 설치](#교통안전-분석)를 먼저 완료한다. `--ssam`을 빼면 SUMO SSM만 분석한다.
+
+```sh
+python -m arebic --network va --compare --workers 4 --duration 300 --scale 0.25 --penetration 0.5 --ssam --replay --output runs/va-paired
+python -m arebic --network district --compare --workers 4 --duration 300 --scale 0.5 --penetration 0.5 --ssam --replay --output runs/district-paired
+```
+
+**기록 열기**에서 결과 폴더의 `comparison.replay.json`을 선택하면 세 기록을 함께 비교할 수 있다. 개별 재생은 `fixed/`, `optimized/`, `arebic/` 안의 `replay.json`으로 가능하다. `comparison.csv`와 `comparison.json`은 효율성과 안전성, `search/optimization.csv`는 신호 후보 6개 평가 결과를 담는다. 검색·비교 명령은 빈 출력 폴더를 사용한다.
+
+| 제어 방식 | VA 신호 교차로의 동작 |
+|---|---|
+| 고정 신호 | 진입 차로마다 녹색 12초, 황색 3초, 전적색 3초를 배정한다. |
+| 최적화 신호 | 차로별 녹색을 동일하게 또는 경로 수요에 비례해 배분한다. 평균 녹색 8·12·16초의 여섯 후보 중 충돌과 강제 이동이 없고 총 지체가 가장 작은 안을 고른다. |
+| AReBIC | 각 교차로가 독립적으로 경로별 격자 점유를 예약한다. 모든 차량에 진입 허가를 적용하며 CV에만 속도 명령을 보낸다. |
+
+세 방식은 네트워크별로 시드, 수요 배율, CV 보급률, 출발 요청 시각과 경로가 같다. 실행마다 수요 XML의 바이트와 SHA-256을 확인한다. 실제 진입 차로와 출발 시각은 혼잡에 따라 달라질 수 있다. 최적화는 같은 표본으로 탐색하고 평가한다. 신호가 없는 교차로는 세 방식 모두 같은 SUMO 우선 통행 규칙을 적용한다.
+
+### 세 시드의 결과
+
+전체망 CSV · 부분망 CSV
+
+시드 1~3을 각각 300초, 0.5초 간격, CV 50%로 실행했다. 전체망은 원본 수요의 25%, 부분망은 50%를 사용했다. 아래 표는 **같은 도로망 안에서** 읽는다. 18회 모두 SUMO 충돌과 강제 이동은 0건이었다.
+
+| 도로망 | 방식 | 요청 | 미출발 | 운행 중 | 도착 | 요청당 지체(초) | SSAM 상충 | 1,000대·km당 상충 |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| 전체망 | 고정 신호 | 1,021 | 1 | 998 | 22 | 48.17 | 75 | 50.72 |
+| 전체망 | 최적화 신호 | 1,021 | 1 | 997 | 23 | 42.95 | 70 | 45.08 |
+| 전체망 | AReBIC | 1,021 | 1 | 980 | 40 | 6.20 | 8 | 3.88 |
+| 부분망 | 고정 신호 | 792 | 3 | 774 | 15 | 66.47 | 282 | 303.65 |
+| 부분망 | 최적화 신호 | 792 | 6 | 772 | 14 | 55.90 | 269 | 257.18 |
+| 부분망 | AReBIC | 792 | 2 | 754 | 36 | 21.88 | 146 | 104.22 |
+
+총 지체는 차량별 출발 대기와 주행 중 SUMO의 시간 손실을 더한다. 종료까지 출발하지 못한 차량은 출발 요청부터 종료까지 기다린 시간을 포함한다. 요청당 지체는 총 지체를 총 요청 수로 나눈 값이다. 상충률은 SSAM 상충 건수 합계를 미도착 차량까지 포함한 총주행 거리로 나눠 1,000대·km 기준으로 환산한다.
+
+대부분 차량이 아직 운행 중인 짧은 표본이다. 최적화한 신호도 전체망 시드 3에서 고정 신호보다 SSAM 상충이 14건에서 24건으로 늘었다. 결과를 실제 도로의 안전성이나 장시간 정상 상태의 성능으로 일반화하지 않는다. 일부 지점의 SUMO SSM 산출 경고는 별도 표시한다.
+
+```sh
+python -m arebic --network va --compare --replications 3 --workers 4 --duration 300 --scale 0.25 --penetration 0.5 --ssam --output runs/va-three
+python -m arebic --network district --compare --replications 3 --workers 4 --duration 300 --scale 0.5 --penetration 0.5 --ssam --output runs/district-three
+```
+
+반복 실행은 각 시드에서 독립적으로 최적화하고 세 방식을 비교한다. `seed-번호/`에 개별 결과를 보존하고 상위 `comparison.csv`에 모든 실행을 모은다. `comparison.json`의 `pooled`는 총 요청 수와 총주행 거리로 가중한 결과다. 한 방식만 실행할 때는 `--compare` 대신 `--mode fixed`, `--optimize`, `--mode arebic` 중 하나를 쓰고 `--replications`를 생략한다. 단독 고정 신호 또는 AReBIC 한 번만 실행할 때는 `--workers`도 생략한다.
 
 ## 멀티코어와 GPU
 
@@ -70,7 +117,7 @@ python -m arebic --gpu --duration 120 --ssam --replay --output runs/metal
 
 - 여러 실험에는 `--workers`를 권장한다. 첫 명령은 시드 1~8을 최대 네 프로세스에서 실행하고 각 `seed-숫자/`와 `batch.csv`, `batch.json`을 만든다. 반복 횟수를 생략하면 작업자 수만큼 실행한다. 최적화 중에는 작업자마다 별도 신호안을 평가한다. 매번 새 출력 경로를 쓴다.
 - `--threads`는 [SUMO 내부의 실험적 병렬 처리](https://sumo.dlr.de/docs/FAQ.html#can_sumo_be_run_in_parallel_on_multiple_cores_or_computers)다. 기본값은 1이다. 작업자 수와 스레드 수의 곱, 디스크와 메모리 여유를 고려한다. 병렬화로 짧은 단일 실행이 오히려 느려질 수 있다.
-- `--gpu`와 `--backend metal`은 동일하다. Apple Silicon Mac과 Xcode Command Line Tools가 필요하다. GPU가 매 스텝 AReBIC의 **차로·격자 예약 시각**을 계산하고 CPU가 SUMO 차량 이동, 진입 허가 검사와 SSAM 분석을 담당한다. 고정 신호와 VA에는 이 연산이 없어 GPU 옵션을 거부한다. Metal을 초기화할 수 없으면 오류를 알린다. 위 GPU 예시의 `--ssam`은 아래 설치를 마친 후 사용하거나 생략한다.
+- `--gpu`와 `--backend metal`은 동일하다. Apple Silicon Mac과 Xcode Command Line Tools가 필요하다. GPU가 매 스텝 AReBIC의 **차로·격자 예약 시각**을 계산하고 CPU가 SUMO 차량 이동, 진입 허가 검사와 SSAM 분석을 담당한다. VA에서도 `--mode arebic --gpu`를 사용할 수 있다. `--compare --gpu`는 세 방식 중 AReBIC에만 Metal을 사용한다. Metal을 초기화할 수 없으면 오류를 알린다. 위 GPU 예시의 `--ssam`은 아래 설치를 마친 후 사용하거나 생략한다.
 - Apple M6에서 3,610초 기준 실행의 CPU와 Metal `events.csv`가 바이트 단위로 일치했다. GPU 호출은 7,183회, 재계산을 포함한 차량 요청은 1,005,349건이었다. `summary.json`에 장치와 실행 건수를 남긴다. 처리 속도는 하드웨어와 수요에 따라 달라진다.
 
 ## 교통안전 분석
@@ -93,7 +140,7 @@ python -m arebic --duration 120 --step 0.1 --ssam --replay --output runs/safety
 
 TTC는 현재 진행을 가정한 충돌까지의 시간, PET는 한 차량이 상충 구역에서 빠져나온 뒤 다른 차량이 진입할 때까지의 시간이다. **상충 건수는 사고 건수와 구별한다.** 두 도구는 판정 방법이 달라 직접 더하지 않는다. 관측 간격과 교통량을 고정해 비교하고, 표본이 없는 지표는 `null`로 읽는다. `ssm_geometry_warning`이 참이면 SUMO가 일부 교차 지점의 SSM을 계산하지 못했다. `sumo.log`와 VA의 `netconvert.log`를 함께 확인한다.
 
-## McT7F9 신호안과 SUMO 최적화
+## 단일 교차로의 McT7F9 신호안과 SUMO 최적화
 
 ```sh
 python -m arebic --optimize --cycles 68,78,88 --workers 4 --ssam --replay --output runs/search
@@ -144,8 +191,9 @@ cmp runs/full/demand.rou.xml runs/full-fixed/demand.rou.xml
 
 | 파일 | 내용 |
 |---|---|
-| `summary.json` | 실행 조건, SUMO 버전, 차량 수, 명령 수, 충돌, 강제 이동, 통행 지표의 합과 평균 |
+| `summary.json` | 실행 조건, SUMO 버전, 차량 수, 명령 수, 충돌, 강제 이동, 통행 지표의 합과 평균. VA는 수요 지문과 종료 시점까지의 지체·주행량 포함 |
 | `events.csv` | 차량별 checkpoint, grant, advice 사건과 예상 진입 시각. cap_m_s는 실제로 전송한 목표 속도 |
+| `all_tripinfo.xml` | VA에서 출발한 모든 차량의 종료 시점 기록. 미도착은 arrival이 음수 |
 | `tripinfo.xml`, `collisions.xml` | SUMO 차량별 완료 기록과 충돌 사건 |
 | `network.net.xml`, `demand.rou.xml`, `scenario.sumocfg` | 생성된 도로망, 차량 수요와 실행 설정 |
 | `replay.json` | `--replay`에서만 생성. 긴 실험에서는 파일이 커지므로 짧은 실험에 권장 |
@@ -158,6 +206,6 @@ python -m unittest discover -v
 python -m arebic.examples
 ```
 
-테스트는 원본 격자, 차로 연결, 수요 보존, 예약 시간, 실제 TraCI와 SSAM 연동을 검사한다. Metal 장치나 SSAM을 사용할 수 없으면 해당 통합 테스트는 건너뛴다. 마지막 명령은 SSAM을 사용해 웹 예제 7개와 600초 신호 비교표를 다시 만든다. GitHub Pages의 게시 원본은 `main` 브랜치의 `/docs`다.
+테스트는 원본 격자, 차로 연결, 수요 보존, 예약 시간, 실제 TraCI와 SSAM 연동을 검사한다. Metal 장치나 SSAM을 사용할 수 없으면 해당 통합 테스트는 건너뛴다. 마지막 명령은 SSAM을 사용해 웹 예제 11개와 600초 신호 비교표를 다시 만든다. GitHub Pages의 게시 원본은 `main` 브랜치의 `/docs`다.
 
-VA의 교차로별 AReBIC 제어와 버스 우선제어는 추가 구현이 필요하다. [MODEL.md](MODEL.md)에 원본 파일별 대응, 시간과 단위 보정, 차로 선택 확률, 신호 주기 가정을 정리했다. 연동 방식은 [SUMO 공식 문서](https://sumo.dlr.de/docs/index.html)와 [Python TraCI 안내](https://sumo.dlr.de/docs/TraCI/Interfacing_TraCI_from_Python.html)를 참고한다.
+버스 우선제어는 추가 구현이 필요하다. [MODEL.md](MODEL.md)에 원본 파일별 대응, 시간과 단위 보정, 차로 선택 확률, 신호 주기 가정을 정리했다. 연동 방식은 [SUMO 공식 문서](https://sumo.dlr.de/docs/index.html)와 [Python TraCI 안내](https://sumo.dlr.de/docs/TraCI/Interfacing_TraCI_from_Python.html)를 참고한다.

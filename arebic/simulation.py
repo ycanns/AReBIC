@@ -1,6 +1,7 @@
 """TraCI adapter for single junction and regional experiments. All distances are metres."""
 
 import csv
+from hashlib import sha256
 import json
 import math
 import shutil
@@ -45,12 +46,20 @@ class Experiment:
     min_greens: tuple[int, int, int, int] = (5, 5, 5, 5)
     safety: bool = False
     ssam: bool = False
+    regional_plan: str = "fixed"
+    selected_plan: bool = False
+
+    @property
+    def policy(self):
+        return "optimized" if self.selected_plan or self.regional_plan != "fixed" else self.mode
 
     def validate(self) -> None:
         if self.network not in ("single", "district", "va"):
             raise ValueError("Unknown network")
-        if self.network != "single" and self.mode != "fixed":
-            raise ValueError("The 36-movement AReBIC controller requires the single network")
+        if self.selected_plan or self.regional_plan != "fixed":
+            from .va_plans import PLANS
+            if self.network == "single" or self.mode != "fixed" or self.regional_plan not in PLANS:
+                raise ValueError("Regional timing plans require fixed operation on va or district")
         if (len(self.greens) != 4 or len(self.min_greens) != 4
                 or any(type(t) is not int for t in (*self.greens, *self.min_greens))
                 or any(g < m or m < 5 for g, m in zip(self.greens, self.min_greens))):
@@ -186,6 +195,38 @@ def _metrics(directory, stats):
     return stats
 
 
+def _regional_metrics(directory, duration):
+    """Keep completed-trip statistics separate from all-request horizon totals."""
+    vehicles = ET.parse(directory / "demand.rou.xml").findall("vehicle")
+    start = {v.attrib["id"]: float(v.attrib["depart"]) for v in vehicles}
+    tree = ET.parse(directory / "all_tripinfo.xml")
+    trips = tree.findall("tripinfo")
+    seen = set()
+    delay, exposure, system = [], [], []
+    for trip in trips:
+        values = trip.attrib
+        vid = values["id"]
+        if vid in seen or vid not in start:
+            raise RuntimeError(f"Unexpected regional trip {vid}")
+        seen.add(vid)
+        depart, arrival = float(values["depart"]), float(values["arrival"])
+        if depart < 0:
+            raise RuntimeError(f"Unexpected uninserted tripinfo record for {vid}")
+        # SUMO rounds requested times before insertion. Include any residual
+        # wait between the original millisecond request and actual insertion.
+        delay.append(float(values["timeLoss"]) + max(0., depart - start[vid]))
+        exposure.append(float(values["routeLength"]))
+        system.append((duration if arrival < 0 else arrival) - start[vid])
+        if arrival < 0:
+            tree.getroot().remove(trip)
+    pending = math.fsum(duration - start[vid] for vid in start.keys() - seen)
+    tree.write(directory / "tripinfo.xml", encoding="utf-8", xml_declaration=True)
+    return dict(total_delay_s=round(math.fsum(delay) + pending, 3),
+                system_time_s=round(math.fsum(system) + pending, 3),
+                vehicle_km=round(math.fsum(exposure) / 1000, 6),
+                observed_trips=len(seen))
+
+
 def run(experiment: Experiment, directory: Path, *, gui=False, replay=False) -> dict:
     """Build, run and collect one fixed-horizon replication."""
     experiment.validate()
@@ -207,13 +248,17 @@ def run(experiment: Experiment, directory: Path, *, gui=False, replay=False) -> 
     else:
         from .regional import build_region
         config, network = build_region(directory, experiment, binary("netconvert"))
+    regional = experiment.network != "single"
+    trip_output = "all_tripinfo.xml" if regional else "tripinfo.xml"
     command = [binary("sumo-gui" if gui else "sumo"), "-c", str(config),
                "--threads", str(experiment.threads),
                "--thread-rngs", str(max(64, experiment.threads)),
-               "--tripinfo-output", str(directory / "tripinfo.xml"),
+               "--tripinfo-output", str(directory / trip_output),
                "--collision-output", str(directory / "collisions.xml"),
                "--error-log", str(directory / "sumo.log"), "--aggregate-warnings", "5",
                "--no-step-log", "--duration-log.disable"]
+    if regional:
+        command.extend(["--tripinfo-output.write-unfinished", "true"])
     if experiment.safety or experiment.ssam:
         command.extend(ssm_options(directory))
     if experiment.ssam:
@@ -225,6 +270,8 @@ def run(experiment: Experiment, directory: Path, *, gui=False, replay=False) -> 
                   tc.VAR_TELEPORT_STARTING_VEHICLES_NUMBER]
     fields = [tc.VAR_LANE_ID, tc.VAR_LANEPOSITION, tc.VAR_SPEED, tc.VAR_ALLOWED_SPEED,
               tc.VAR_TYPE, tc.VAR_LENGTH, tc.VAR_EDGES]
+    if regional and experiment.mode == "arebic":
+        fields.append(tc.VAR_ROUTE_INDEX)
     if replay:
         fields.extend((tc.VAR_POSITION, tc.VAR_ANGLE))
     with ExitStack() as stack:
@@ -235,17 +282,23 @@ def run(experiment: Experiment, directory: Path, *, gui=False, replay=False) -> 
             stack.callback(gpu.close)
         events = csv.writer(stack.enter_context(
             (directory / "events.csv").open("w", newline="", encoding="utf8")))
-        events.writerow(EVENT_COLUMNS)
+        events.writerow(EVENT_COLUMNS + (["junction"] if regional else []))
         if replay:
             stream = stack.enter_context((directory / "replay.json").open("w", encoding="utf8"))
             header = dict(asdict(experiment), center=network.center, lanes=network.lanes)
+            if regional:
+                header.update(policy=experiment.policy, greens=None, min_greens=None)
             stream.write(json.dumps(header, separators=(",", ":"))[:-1] + ',"frames":[')
         _, version = traci.start(command, numRetries=5)
         try:
             traci.simulation.subscribe(sim_fields)
             control = None
             if experiment.mode == "arebic":
-                control = Controller(network, events, gpu or schedule)
+                if regional:
+                    from .va_control import RegionalController
+                    control = RegionalController(directory / "network.net.xml", events, gpu or schedule)
+                else:
+                    control = Controller(network, events, gpu or schedule)
             for step in range(round(experiment.duration / experiment.step)):
                 traci.simulationStep()
                 sim = traci.simulation.getSubscriptionResults()
@@ -265,6 +318,8 @@ def run(experiment: Experiment, directory: Path, *, gui=False, replay=False) -> 
                             stream.write(",")
                         stream.write(json.dumps(frame, separators=(",", ":")))
             if control:
+                if regional:
+                    stats.update(control.summary())
                 stats.update(grants=control.counts["grant"], speed_commands=control.counts["advice"],
                              releases=control.counts["released"])
             if gpu:
@@ -272,8 +327,16 @@ def run(experiment: Experiment, directory: Path, *, gui=False, replay=False) -> 
                              gpu_requests=gpu.requests)
         finally:
             traci.close()
+        if regional:
+            stats.update(_regional_metrics(directory, experiment.duration))
+            if stats["observed_trips"] != stats["departed"]:
+                raise RuntimeError("Incomplete vehicle exposure totals")
+            stats["policy"] = experiment.policy
+            stats["demand_sha256"] = sha256((directory / "demand.rou.xml").read_bytes()).hexdigest()
         result = dict(asdict(experiment), sumo_version=version, **_metrics(directory, stats))
         if experiment.network != "single":
+            result["delay_per_request_s"] = (round(result["total_delay_s"] / result["requested"], 3)
+                                             if result["requested"] else None)
             result["regional"] = json.loads((directory / "network.json").read_text())
         fixed = experiment.mode == "fixed" and experiment.network == "single"
         result["greens"] = list(experiment.greens) if fixed else None
@@ -284,6 +347,12 @@ def run(experiment: Experiment, directory: Path, *, gui=False, replay=False) -> 
             result.update(safety=True, ssm_geometry_warning=geometry, **summarize_safety(directory))
         if experiment.ssam:
             result.update(summarize_ssam(directory))
+        if regional:
+            for key in ("ssm", "ssam"):
+                if key + "_conflicts" in result:
+                    rate = result[key + "_conflicts"] * 1000
+                    result[key + "_per_1000_vehicle_km"] = (
+                        round(rate / result["vehicle_km"], 3) if result["vehicle_km"] else None)
         if replay:
             stream.write('],"summary":' + json.dumps(result))
             if experiment.ssam:

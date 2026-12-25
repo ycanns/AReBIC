@@ -4,10 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>SUMO + AReBIC</title>
-  <link rel="stylesheet" href="style.css?v=982bb91d6c58">
-  <script defer src="demo.js?v=f116c2921e6f"></script>
+  <link rel="stylesheet" href="style.css?v=06615c2ec5cd">
+  <script defer src="demo.js?v=1024b7c18e99"></script>
   <script defer src="comparison.js?v=f8cdfc81ab63"></script>
-  <script defer src="viewer.js?v=86950c222857"></script>
+  <script defer src="viewer.js?v=56bdfbb3147f"></script>
 </head>
 <body>
   <header>
@@ -60,6 +60,10 @@
     </div>
     <noscript>주행 기록을 재생하려면 JavaScript를 켜 주세요.</noscript>
     <p id="error" role="alert" hidden></p>
+    <div id="imported" hidden>
+      <span id="importName" role="status"></span>
+      <button id="restoreExamples">기본 예제로 돌아가기</button>
+    </div>
     <div class="dashboard">
       <section class="player" aria-label="SUMO 주행 기록">
         <div class="map">
@@ -132,6 +136,42 @@
         </section>
       </aside>
     </div>
+    <section id="policyComparison" hidden aria-labelledby="policyTitle">
+      <div class="policyHeading">
+        <div>
+          <h2 id="policyTitle">동일 수요에서 제어 방식 비교</h2>
+          <p id="matchedDemand"></p>
+        </div>
+        <div class="policies" role="group" aria-label="제어 방식별 주행 기록">
+          <button data-policy="fixed" aria-pressed="false">고정 신호</button>
+          <button data-policy="optimized" aria-pressed="false">최적화 신호</button>
+          <button data-policy="arebic" aria-pressed="false">AReBIC</button>
+        </div>
+      </div>
+      <p id="mismatch" role="alert" hidden>출발 요청이나 실험 조건이 달라 세 기록을 비교할 수 없습니다.</p>
+      <div id="policyResults">
+        <p>방식을 선택하면 지도의 위치와 재생 시점을 유지한 채 주행 기록이 바뀝니다. 표는 전체 실행 결과이며 증감률은 고정 신호 기준입니다.</p>
+        <div class="policyTables">
+          <div>
+            <table id="efficiency">
+              <caption>교통 효율</caption>
+              <thead></thead>
+              <tbody></tbody>
+            </table>
+            <p>총 지체는 차량이 도로에 진입하기 전의 지연과 주행 중 잃은 시간을 합한 값입니다. 총 소요 시간은 출발 요청부터 도착 또는 실험 종료까지 걸린 시간을 더한 값입니다. 두 지표 모두 미출발·미도착 차량을 포함합니다.</p>
+          </div>
+          <div>
+            <table id="risk">
+              <caption>교통안전</caption>
+              <thead></thead>
+              <tbody></tbody>
+            </table>
+            <p>주행량을 고려하기 위해 도구별 상충 건수를 총주행 거리 1,000대·km당 건수로 환산했습니다. 상충은 사고와 구별합니다. 자료가 없거나 분모가 0이면 –로 표시합니다.</p>
+            <p id="policyWarning" role="note" hidden>* 일부 교차 지점에서 SUMO SSM을 계산하지 못해 상충 건수가 누락될 수 있습니다.</p>
+          </div>
+        </div>
+      </div>
+    </section>
     <div class="analysis">
       <section id="region" hidden>
         <h2>도로망과 교통 수요</h2>
@@ -141,6 +181,8 @@
           <div><dt>시간당 기준 수요</dt><dd id="volume">–</dd></div>
         </dl>
         <p>시뮬레이션 수요 배율 <b id="demandScale">–</b></p>
+        <p id="regionalControl"></p>
+        <p id="adviceTotals" hidden></p>
       </section>
       <section id="signals" hidden>
         <h2>현시별 녹색 시간<span id="cycle"></span></h2>
@@ -218,10 +260,12 @@
           고정 신호와 비교하려면 <code>--mode fixed</code>를 추가하고 출력 폴더를 <code>runs/fixed</code>로 바꾸세요.</p>
         <p>단일 교차로에서 신호 주기와 현시별 녹색 시간을 탐색하려면 다음 명령을 실행하고 <code>runs/search/winner/replay.json</code>을 여세요.</p>
         <pre><code>python -m arebic --optimize --cycles 68,78,88 --workers 4 --safety --replay --output runs/search</code></pre>
-        <p>VA 도시 도로망과 부분 도로망을 웹 예제와 같은 수요 조건으로 실행하려면 아래 명령을 사용하세요. 각 출력 폴더의 <code>replay.json</code>을 열면 됩니다.</p>
-        <pre><code>python -m arebic --network va --duration 300 --penetration 0.5 --scale 0.25 --safety --replay --output runs/va-demo
-python -m arebic --network district --duration 300 --penetration 0.5 --scale 0.5 --safety --replay --output runs/district-demo</code></pre>
-        <p><code>--safety</code>는 SUMO SSM 분석을 켭니다. 설치 안내에 따라 SSAM 콘솔을 준비한 뒤 <code>--ssam</code>을 추가하면 두 분석 결과를 함께 확인할 수 있습니다.</p>
+        <p>VA 도시 도로망과 부분 도로망에서 세 방식을 비교하려면 설치 안내에 따라 SSAM 콘솔을 준비한 뒤 아래 명령을 사용하세요.</p>
+        <pre><code>python -m arebic --network va --compare --ssam --replay --workers 4 --duration 300 --scale 0.25 --penetration 0.5 --output runs/va-compare
+python -m arebic --network district --compare --ssam --replay --workers 4 --duration 300 --scale 0.5 --penetration 0.5 --output runs/district-compare</code></pre>
+        <p>상단의 <b>기록 열기</b>에서 출력 폴더의 <code>comparison.replay.json</code>을 선택하면 직접 실행한 세 기록이 함께 열립니다. <b>기본 예제로 돌아가기</b>를 누르면 원래 예제를 다시 볼 수 있습니다.</p>
+        <p>표만 필요하면 <code>comparison.csv</code>와 <code>comparison.json</code>을 사용하세요. <code>fixed</code>, <code>optimized</code>, <code>arebic</code> 폴더의 <code>replay.json</code>을 따로 열 수도 있습니다.</p>
+        <p>SSAM 콘솔이 없으면 <code>--ssam</code>을 <code>--safety</code>로 바꿔 SUMO SSM만 실행할 수 있습니다.</p>
       </details>
     </section>
   </main>

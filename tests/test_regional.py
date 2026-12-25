@@ -66,12 +66,11 @@ class RegionalPathTests(unittest.TestCase):
         self.assertEqual(demand, {("d", "e"): 9})
         self.assertEqual(excluded, {"unreachable": 3})
 
-    def test_regions_require_fixed_signals(self):
+    def test_regions_accept_distributed_control_and_reject_single_junction_timing(self):
         for network in ("va", "district"):
             with self.subTest(network=network):
                 Experiment(network=network, mode="fixed").validate()
-                with self.assertRaises(ValueError):
-                    Experiment(network=network, mode="arebic").validate()
+                Experiment(network=network, mode="arebic").validate()
                 with self.assertRaises(ValueError):
                     Experiment(network=network, mode="fixed", greens=(11, 12, 13, 14)).validate()
 
@@ -108,6 +107,12 @@ class RegionalSimulationTests(unittest.TestCase):
                     self.assertEqual(stats[field], 0, field)
 
                 net = ET.parse(directory / "network.net.xml")
+                if name == "va":
+                    movement = net.find("connection[@from='v546'][@to='v412']")
+                    self.assertEqual(movement.get("fromLane"), "1")
+                    internal = net.find("connection[@from=':335_1']")
+                    self.assertIsNotNone(internal)
+                    self.assertIsNone(internal.get("via"))
                 info = json.loads((directory / "network.json").read_text(encoding="utf8"))
                 self.assertEqual(info["hourly_volume"], hourly)
                 self.assertGreater(info["signals"], 0)

@@ -17,6 +17,7 @@ class CliTests(unittest.TestCase):
     def setUp(self):
         self.single = self.mock("run", {})
         self.batch = self.mock("run_batch", {})
+        self.regions = self.mock("evaluate_region", {"results": []})
         self.search = self.mock("optimize", {
             "results": [{}, {}], "best_directory": "candidate-002",
             "best": {"candidate": 2, "cycle_s": 75, "system_time_s": 480.25, "seed": 1},
@@ -54,6 +55,20 @@ class CliTests(unittest.TestCase):
         self.invoke("--network", "va", "--workers", "2", "--replications", "4")
         self.batch.assert_called_with(Experiment(mode="fixed", network="va"), Path("runs/va-batch"),
                                       workers=2, replications=4, replay=False)
+
+    def test_regional_selection_and_comparison(self):
+        self.invoke("--network", "va", "--mode", "arebic")
+        self.single.assert_called_once_with(Experiment(network="va"), Path("runs/va-arebic"),
+                                            gui=False, replay=False)
+        self.invoke("--network", "va", "--compare", "--workers", "3", "--gpu", "--ssam", "--replay")
+        self.regions.assert_called_once_with(
+            Experiment(network="va", backend="metal", ssam=True, safety=True),
+            Path("runs/va-compare"), workers=3, compare=True, replay=True)
+        self.invoke("--network", "district", "--optimize")
+        self.regions.assert_called_with(
+            Experiment(network="district", mode="fixed", safety=True),
+            Path("runs/district-optimize"), workers=1, compare=False, replay=False)
+        self.batch.assert_not_called()
 
     def test_fixed_green_plan_and_optimization_workers(self):
         self.invoke("--greens", "20,7,16,17")
@@ -106,8 +121,9 @@ class CliTests(unittest.TestCase):
 
     def test_reject_incompatible_commands_before_simulation(self):
         invalid = (
-            "--network va --mode arebic", "--network district --greens 18,6,18,16",
-            "--network va --transyt x.tin", "--network va --optimize", "--node 1",
+            "--network va --mode arebic --compare", "--network district --greens 18,6,18,16",
+            "--network va --transyt x.tin", "--network va --optimize --cycles 60", "--compare",
+            "--network district --compare --gui", "--network va --compare --replications 0", "--node 1",
             "--phase-order 1,2,3,4", "--greens 18,6,18,16 --transyt x.tin",
             "--mode arebic --greens 18,6,18,16", "--mode arebic --optimize",
             "--optimize --gpu", "--optimize --gui", "--optimize --replications 2",

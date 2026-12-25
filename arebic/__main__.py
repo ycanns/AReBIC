@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 
 from .batch import run_batch
+from .comparison import evaluate_region, repeat_comparison
 from .optimize import optimize
 from .scenario import DEFAULT_GREENS
 from .simulation import Experiment, run
@@ -31,9 +32,11 @@ def _parser():
     parser.add_argument("--step", type=float, choices=(0.1, 0.2, 0.5, 1.0), default=0.5)
     parser.add_argument("--threads", type=int, default=1, help="experimental SUMO threads per run")
     action = parser.add_mutually_exclusive_group()
-    action.add_argument("--replications", type=int, help="consecutive seeds starting at --seed")
+    parser.add_argument("--replications", type=int, help="consecutive seeds starting at --seed")
+    action.add_argument("--compare", action="store_true",
+                        help="match fixed, optimized and AReBIC on one VA demand sample with SSM")
     action.add_argument("--optimize", action="store_true",
-                        help="compare fixed timings on the single junction with SSM enabled")
+                        help="select fixed timings on the chosen network with SSM enabled")
     parser.add_argument("--workers", type=int,
                         help="concurrent runs (alone, also sets the number of replications)")
     device = parser.add_mutually_exclusive_group()
@@ -61,18 +64,24 @@ def _parser():
 
 
 def _execute(args):
-    custom = args.greens is not None or args.transyt is not None or args.optimize
+    if args.optimize and args.replications is not None:
+        raise ValueError("Use --compare to repeat paired VA signal searches")
+    if args.compare and (args.network == "single" or args.mode is not None):
+        raise ValueError("--compare runs all policies on --network va or district, omit --mode")
+    if args.network != "single" and args.cycles is not None:
+        raise ValueError("--cycles is only used by the single-junction optimizer")
+    custom = args.greens is not None or args.transyt is not None
     if args.network != "single" and custom:
-        raise ValueError("--greens, --transyt and --optimize require --network single")
-    fixed = custom or args.network != "single"
-    if fixed and args.mode == "arebic":
-        raise ValueError("Regional networks and timing options require --mode fixed")
+        raise ValueError("--greens and --transyt require --network single")
+    fixed = custom or args.optimize or args.network != "single"
+    if (custom or args.optimize) and args.mode == "arebic":
+        raise ValueError("Timing options require --mode fixed")
     if args.transyt is None and (args.node is not None or args.phase_order is not None):
         raise ValueError("--node and --phase-order require --transyt")
     if args.cycles is not None and not args.optimize:
         raise ValueError("--cycles requires --optimize")
-    batch = not args.optimize and (args.replications is not None or args.workers is not None)
-    if args.gui and (batch or args.optimize):
+    batch = not (args.optimize or args.compare) and (args.replications is not None or args.workers is not None)
+    if args.gui and (batch or args.optimize or args.compare):
         raise ValueError("--gui requires a single simulation")
     if args.workers is not None and args.workers < 1:
         raise ValueError("--workers must be a positive integer")
@@ -87,20 +96,37 @@ def _execute(args):
             raise ValueError(f"Cannot read --transyt input ({error.strerror})") from error
         greens = timing.greens
         minimum = tuple(max(5, split - CLEARANCE) for split in timing.minimum_splits)
-    mode = args.mode or ("fixed" if fixed else "arebic")
+    mode = args.mode or ("fixed" if fixed and not args.compare else "arebic")
     experiment = Experiment(duration=args.duration, seed=args.seed, scale=args.scale,
                             penetration=args.penetration, mode=mode, step=args.step,
                             threads=args.threads, backend=args.backend, network=args.network,
                             greens=greens, min_greens=minimum, ssam=args.ssam,
-                            safety=args.safety or args.ssam or args.optimize)
+                            safety=args.safety or args.ssam or args.optimize or args.compare)
     experiment.validate()
     name = mode if args.network == "single" else args.network
-    if args.optimize:
-        name = "optimize"
-    elif batch:
+    if args.compare:
+        name += "-compare"
+    elif args.optimize:
+        name = "optimize" if args.network == "single" else name + "-optimize"
+    elif args.network != "single" and mode == "arebic":
+        name += "-arebic"
+    if batch:
         name += "-batch"
+
     directory = args.output or Path("runs") / name
-    if args.optimize:
+    if args.compare and args.replications is not None:
+        report = repeat_comparison(experiment, directory, replications=args.replications,
+                                   workers=args.workers or 1, replay=args.replay)
+        result = {k: v for k, v in report.items() if k != "results"}
+    elif args.compare or (args.optimize and args.network != "single"):
+        report = evaluate_region(experiment, directory, compare=args.compare,
+                                 workers=args.workers or 1, replay=args.replay)
+        keys = ("policy", "requested", "not_departed", "in_network", "arrived", "total_delay_s",
+                "delay_per_request_s", "vehicle_km", "collisions", "teleports", "ssm_conflicts",
+                "ssm_geometry_warning", "ssam_conflicts", "ssam_per_1000_vehicle_km")
+        result = dict(report, results=[{k: row[k] for k in keys if k in row}
+                                       for row in report["results"]])
+    elif args.optimize:
         cycles = args.cycles or (timing.cycles if timing else (68, 78, 88))
         report = optimize(experiment, directory, cycles=cycles, workers=args.workers or 1,
                           replay=args.replay)

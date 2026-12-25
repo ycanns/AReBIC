@@ -23,8 +23,8 @@ kernel void reserve(device const Slot *requests [[buffer(0)]],
                     device ulong *arrivals [[buffer(1)]],
                     constant uint &count [[buffer(2)]],
                     uint slot [[thread_index_in_threadgroup]]) {
-    threadgroup ulong clear[209];  // 1..196: grid, 197..208: approaches
-    for (uint k = slot; k < 209; k += 32) clear[k] = 0;
+    threadgroup ulong clear[213];  // 1..196: grid, 197..212: approaches
+    for (uint k = slot; k < 213; k += 32) clear[k] = 0;
     threadgroup_barrier(mem_flags::mem_threadgroup);
 
     for (uint i = 0; i < count; ++i) {

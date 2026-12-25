@@ -32,6 +32,9 @@ a { color: var(--muted); text-decoration: none }
 #example { max-width: min(245px, 65vw); background: white; border: 1px solid #cbd9d9; color: #173b44; text-overflow: ellipsis }
 #settings { border-left: 1px solid #c2cfcf; padding-left: 12px }
 #error, noscript { background: #ffebe0; color: #8d3618; padding: 14px; border-radius: 9px; margin-bottom: 16px }
+#imported { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; background: #e4f4ef; color: #075e53; padding: 10px 14px; border-radius: 9px; margin-bottom: 16px; font-size: 14px }
+#importName { overflow-wrap: anywhere }
+#restoreExamples { color: white; background: var(--teal); font-weight: 650; border-radius: 7px; padding: 8px 12px }
 .dashboard { display: grid; grid-template-columns: minmax(0, 1fr) minmax(310px, 28%); gap: 18px }
 .player, aside section, .analysis section { background: white; border-radius: 16px; border: 1px solid var(--rule); overflow: hidden }
 .player { display: flex; flex-direction: column }
@@ -84,7 +87,29 @@ dd { font-weight: 650; font-size: 15px }
 .analysis { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); column-gap: 18px }
 .analysis section { margin-top: 18px; padding: 22px 24px; min-width: 0 }
 .analysis p { font-size: 13px; line-height: 1.6; margin-top: 14px; color: var(--muted); word-break: keep-all }
-#geometryWarning { padding: 9px 12px; color: #773e11; background: #fff3dc; border-radius: 7px }
+#geometryWarning, #policyWarning, #mismatch { padding: 9px 12px; color: #773e11; background: #fff3dc; border-radius: 7px }
+#policyComparison { margin-top: 18px; padding: 22px 24px; background: #fff; border: 1px solid var(--rule); border-radius: 16px }
+.policyHeading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px }
+#policyComparison p { color: var(--muted); margin-top: 10px; font-size: 13px; line-height: 1.6; word-break: keep-all }
+#policyComparison #matchedDemand { margin-top: 4px; color: var(--teal); font-weight: 600 }
+#policyComparison #policyWarning, #policyComparison #mismatch { color: #773e11 }
+.policies { display: flex; background: #e9f0f0; gap: 3px; padding: 4px; border-radius: 10px }
+.policies button { padding: 9px 15px; font-size: 14px; font-weight: 650; color: #455f65; border-radius: 7px }
+.policies button[aria-pressed=true] { background: var(--teal); color: white }
+.policyTables { display: grid; gap: 24px; grid-template-columns: repeat(2, minmax(0, 1fr)); margin-top: 18px; border-top: 1px solid var(--rule) }
+.policyTables table { table-layout: fixed; margin-top: 16px; font-size: 14px }
+.policyTables caption { text-align: left; margin-bottom: 12px; font-size: 16px; font-weight: 680 }
+.policyTables td, .policyTables th { padding: 9px 7px; border-bottom: 1px solid var(--rule); white-space: normal }
+.policyTables th:first-child { width: 34%; padding-left: 0; font-size: 13px; font-weight: 550 }
+.policyTables small { font-size: 12px; font-weight: 450; color: var(--muted) }
+.policyTables th small { display: inline-block; margin-left: 2px }
+.policyTables td small { display: block; line-height: 1.5; margin-top: 3px }
+.policyTables .chosen { color: #075e53; background-color: #eff9f6; font-weight: 700 }
+.policyTables th.chosen { border-top: 2px solid #0c867b }
+.policyTables .incident { color: #ae3717; font-weight: 700 }
+.primaryMetric td { font-size: 16px; font-weight: 680; padding-block: 12px; background-image: linear-gradient(to right, #b3c9c9 var(--bar, 0%), #edf1f1 0); background-size: 100% 4px; background-position: bottom; background-repeat: no-repeat }
+.primaryMetric td.chosen { background-image: linear-gradient(to right, #0c867b var(--bar, 0%), #dcefeb 0) }
+#adviceTotals { color: var(--teal); font-weight: 650 }
 .eventNav { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 6px; margin-top: 10px }
 .eventNav button { width: 36px; height: 36px; border-radius: 7px; background: #e7f2f1; color: var(--teal); font-size: 23px }
 #conflict { width: 100%; font-size: 13px; text-overflow: ellipsis }
@@ -127,6 +152,10 @@ details p { margin-top: 10px }
 #comparison .pareto { background: #edf3ff; color: #2e5592 }
 #comparison .winner { background: #d9f6ec; color: #075e53; font-weight: 700 }
 pre { overflow-x: auto; color: #dafffa; background: #10333f; padding: 14px; border-radius: 9px }
+@media (min-width: 946px) and (max-width: 1110px) {
+  .policyTables td, .policyTables th { padding-inline: 4px }
+  .policyTables .primaryMetric td { font-size: 14px }
+}
 @media (max-width: 945px) {
   .dashboard { grid-template-columns: 1fr }
   aside { grid-template-columns: 1fr 1fr; grid-template-rows: auto }
@@ -135,6 +164,7 @@ pre { overflow-x: auto; color: #dafffa; background: #10333f; padding: 14px; bord
   .networks button { flex: 1 }
   .config { width: 100% }
   #settings { margin-left: auto; border: 0; padding: 0 }
+  .policyTables { grid-template-columns: minmax(0, 1fr); gap: 6px }
 }
 @media (max-width: 650px) {
   nav { height: 58px; gap: 10px; font-size: 12px }
@@ -157,6 +187,13 @@ pre { overflow-x: auto; color: #dafffa; background: #10333f; padding: 14px; bord
   aside section, .analysis section { padding: 18px }
   .analysis section { margin-top: 12px }
   #comparison { margin-top: 12px; padding-inline: 14px }
+  #policyComparison { margin-top: 12px; padding: 16px 13px }
+  .policies { width: 100% }
+  .policies button { flex: 1; padding: 8px 0; font-size: 13px }
+  .policyTables th, .policyTables td, .policyTables th:first-child { padding: 7px 2px; font-size: clamp(11px, 3vw, 14px); letter-spacing: -.35px }
+  .policyTables small { font-size: 11px }
+  .policyTables th small { display: block; margin-left: 0 }
+  .policyTables .primaryMetric td { padding-block: 10px }
   #comparison summary { font-size: clamp(13px, 3.8vw, 16px) }
   .studyTags span { padding: 5px 7px; font-size: 12px }
   .studyTable { margin-inline: -7px }

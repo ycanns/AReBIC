@@ -34,7 +34,7 @@ class MetalPackingTests(unittest.TestCase):
         full = tuple((cell, float(cell)) for cell in range(166, 197))
         self.assertEqual(len(_slots(replace(move, cells=full))), 31)
         for bad in (replace(move, cells=full + ((10, 200.0),)),
-                    replace(move, detector=13), replace(move, detector=0),
+                    replace(move, detector=17), replace(move, detector=0),
                     replace(move, cells=((197, 10.0),)), replace(move, cells=((0, 10.0),))):
             with self.assertRaises(ValueError):
                 _slots(bad)

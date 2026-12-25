@@ -13,6 +13,7 @@ import xml.etree.ElementTree as ET
 from .import_va import DATA
 from .network import Network
 from .scenario import _write, write_config
+from .va_plans import apply_plan
 
 
 def _selected(graph, network):
@@ -110,8 +111,13 @@ def _network(directory, graph, selected, netconvert):
                       type="traffic_light" if controlled else "priority")
     for a, b, x, y in graph["movements"]:
         if a in selected and b in selected:
-            ET.SubElement(connections, "connection", {"from": a, "to": b},
-                          fromLane=str(x), toLane=str(y))
+            turn = ET.SubElement(connections, "connection", {"from": a, "to": b},
+                                 fromLane=str(x), toLane=str(y))
+            # Priority junction 335: the two lanes of v546 cross. SUMO's
+            # 5.72 m internal waiting pocket on the yielding movement is
+            # shorter than one car plus minGap. Yield before entering.
+            if (a, b, x, y) == ("v546", "v412", 1, 0):
+                turn.set("contPos", "0")
     for tag, element in (("nod", nodes), ("edg", edges), ("con", connections)):
         _write(element, directory / f"network.{tag}.xml")
     log = directory / "netconvert.log"
@@ -166,6 +172,9 @@ def build_region(directory: Path, experiment, netconvert: str):
     routes, excluded = _paths(graph, selected)
     net = _network(directory, graph, selected, netconvert)
     _demand(directory, experiment, routes, net)
+    if experiment.regional_plan != "fixed":
+        apply_plan(net, directory / "demand.rou.xml", experiment.regional_plan)
+        net.write(directory / "network.net.xml", encoding="utf-8", xml_declaration=True)
     info = dict(edges=len(selected), signals=len(net.findall("tlLogic")),
                 routes=len(routes), hourly_volume=sum(routes.values()), excluded=dict(excluded))
     (directory / "network.json").write_text(json.dumps(info, indent=2) + "\n", encoding="utf8")

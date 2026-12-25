@@ -54,8 +54,8 @@ def _slots(move: Movement):
             raise ValueError("Metal requires 14x14 AReBIC grid cells")
         first, last = cells.get(cell, (offset, offset))
         cells[cell] = (min(first, offset), max(last, offset))
-    if len(cells) > 31 or not 1 <= move.detector <= 12:
-        raise ValueError("Metal requires 1..12 approach IDs and at most 31 distinct cells")
+    if len(cells) > 31 or not 1 <= move.detector <= 16:
+        raise ValueError("Metal requires 1..16 approach IDs and at most 31 distinct cells")
     return tuple((cell, first, last) for cell, (first, last) in cells.items())
 
 
