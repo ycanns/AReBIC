@@ -58,6 +58,15 @@ class AssessmentTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "python -m arebic.build_ssam"):
                     check_ssam()
 
+    def test_reject_ambiguous_fcd(self):
+        for compressed in (True, False):
+            with self.subTest(compressed=compressed):
+                stale = self.directory / ("fcd.xml" if compressed else "fcd.xml.gz")
+                stale.touch()
+                with self.assertRaisesRegex(ValueError, "stale"):
+                    ssam_options(self.directory, compressed=compressed)
+                stale.unlink()
+
     def test_event_minima_and_type_counts(self):
         self.report.write_text(LISTING, encoding="utf-8")
         metrics = _read_conflicts(self.report)
@@ -95,6 +104,25 @@ class AssessmentTests(unittest.TestCase):
                                                     "ttc=1.5", "pet=5.0"])
         self.assertEqual(run.call_args.kwargs["cwd"], self.directory.resolve())
         json.dumps(result, allow_nan=False)
+
+    @unittest.skipUnless(_binary("netconvert") and _binary("sumo"), "SUMO tools unavailable")
+    def test_compact_fcd_produces_identical_ssam_events(self):
+        try:
+            check_ssam()
+        except RuntimeError as error:
+            self.skipTest(str(error))
+        results = []
+        for compact in (False, True):
+            folder = self.directory / ("compact" if compact else "plain")
+            config = build_scenario(folder, 120, 1, 1., netconvert=_binary("netconvert"))
+            subprocess.run([_binary("sumo"), "-c", str(config), "--no-step-log",
+                            *ssam_options(folder, compressed=compact)], check=True, timeout=30)
+            stats = summarize_ssam(folder, retain_trajectory=not compact)
+            self.assertEqual((folder / "vehicles.trj").exists(), not compact)
+            self.assertEqual((folder / "fcd.xml.gz").exists(), compact)
+            results.append((stats, replay_conflicts(folder, .5),
+                            (folder / "vehicles.ids.json").read_bytes()))
+        self.assertEqual(results[0], results[1])
 
     @unittest.skipUnless(_binary("netconvert") and _binary("sumo"), "SUMO tools unavailable")
     def test_fixed_sumo_run_and_official_ssam(self):

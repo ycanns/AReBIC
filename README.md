@@ -6,6 +6,10 @@ AReBIC 단일 교차로와 VA 도로망의 교통·안전 실험을 **Python과 
 
 **[웹 뷰어 열기](https://ycanns.github.io/AReBIC/)** — 단일 교차로, VA 전체망, VA 부분망을 전환하고 단일 교차로에서 CV 보급률 100%, 50%, 0%와 두 고정 신호안을 비교할 수 있다. VA 전체망과 부분망에서는 같은 교통수요로 고정 신호·최적화 신호·AReBIC의 지체와 안전지표를 비교한다. **상충 위치 보기**로 관심 사건의 시각과 위치를 찾는다. 웹은 실제 SUMO 주행 기록을 재생한다. 새로운 수요와 시드로 실험하려면 아래 명령으로 로컬에서 실행한다.
 
+**67번 교차로 확대** · [VA 전체망에서 보기](https://ycanns.github.io/AReBIC/?demo=va_arebic&junction=67) · [VA 부분망에서 보기](https://ycanns.github.io/AReBIC/?demo=district_arebic&junction=67)
+
+재생을 누르고 차량을 클릭하면 해당 차량의 ID와 속도를 보면서 이동을 따라간다. **교차로 확대** 목록이나 지도의 파란 점을 누르면 다른 교차로로 이동한다. **차량 많은 곳**은 현재 시각에 반경 75 m 안의 차량이 가장 많은 신호 교차로를 찾는다. 휠·핀치·+/−로 배율을 바꾸고 지도를 드래그할 수 있다. 주행 기록은 1분 단위로 불러오며 최신 브라우저에서 재생한다.
+
 ## 설치와 첫 실행
 
 macOS 또는 Linux에서 Python 3.9 이상을 사용한다. macOS Apple Silicon의 Python 3.9.6, SUMO 1.29.0에서 검증했다.
@@ -54,8 +58,8 @@ python -m arebic --gui --duration 300 --penetration 0.5 --scale 0.4 --output run
 | `district` | VA 북서부 밀집 구역과 진출입 도로 | 120 | 11 | 차로별 고정 신호, 최적화 신호 또는 AReBIC |
 
 ```sh
-python -m arebic --network va --duration 300 --scale 0.25 --penetration 0.5 --safety --replay --output runs/va-demo
-python -m arebic --network district --duration 300 --scale 0.5 --penetration 0.5 --safety --replay --output runs/district-demo
+python -m arebic --network va --duration 120 --scale 1 --penetration 0.5 --safety --replay --output runs/va-demo
+python -m arebic --network district --duration 120 --scale 1 --penetration 0.5 --safety --replay --output runs/district-demo
 ```
 
 VA 두 모드는 원본 `va_area.inp`의 방향별 링크와 차로 연결, `1.fma`의 57개 존 간 첫 한 시간 통행량에서 만들었다. 전체망은 시간당 17,071대, 부분망은 6,494대를 배율 적용 전 기준으로 사용한다. 수요는 첫 한 시간만 발생한다. 신호 주기, 운전 행태, 경로 배정은 SUMO용 가정이다. 단일 교차로의 4현시 신호안과 VA의 차로별 신호안은 별도로 탐색한다. [변환 과정과 한계](MODEL.md#va-도로망-변환)를 참고한다.
@@ -64,14 +68,7 @@ VA 두 모드는 원본 `va_area.inp`의 방향별 링크와 차로 연결, `1.f
 
 [VA 전체망 비교](https://ycanns.github.io/AReBIC/?demo=va_arebic) · [VA 부분망 비교](https://ycanns.github.io/AReBIC/?demo=district_arebic)
 
-재생 화면의 **동일 수요에서 제어 방식 비교**에서 고정 신호, 최적화 신호, AReBIC을 선택한다. 지도 위치와 재생 시각을 유지하며 전환할 수 있다. 화면은 시드 1의 300초 기록이다. 아래 명령은 같은 조건으로 각 방식의 궤적과 비교표를 만든다. [SSAM 콘솔 설치](#교통안전-분석)를 먼저 완료한다. `--ssam`을 빼면 SUMO SSM만 분석한다.
-
-```sh
-python -m arebic --network va --compare --workers 4 --duration 300 --scale 0.25 --penetration 0.5 --ssam --replay --output runs/va-paired
-python -m arebic --network district --compare --workers 4 --duration 300 --scale 0.5 --penetration 0.5 --ssam --replay --output runs/district-paired
-```
-
-**기록 열기**에서 결과 폴더의 `comparison.replay.json`을 선택하면 세 기록을 함께 비교할 수 있다. 개별 재생은 `fixed/`, `optimized/`, `arebic/` 안의 `replay.json`으로 가능하다. `comparison.csv`와 `comparison.json`은 효율성과 안전성, `search/optimization.csv`는 신호 후보 6개 평가 결과를 담는다. 검색·비교 명령은 빈 출력 폴더를 사용한다.
+기준 교통수요 100%로 **시드당 1시간**을 실행했다. 화면은 시드 1의 0.5초 간격 기록이며 30분 지점에서 열린다. 지도 위치와 시각을 유지한 채 고정 신호, 최적화 신호, AReBIC을 전환할 수 있다. **시드 1~3 · 합산**을 누르면 비교표만 세 시드 합산 결과로 바뀐다. 전체망에서 **SUMO 충돌 직전 보기**를 선택하면 해당 실행에서 기록된 충돌 3초 전으로 이동한다.
 
 | 제어 방식 | VA 신호 교차로의 동작 |
 |---|---|
@@ -83,29 +80,39 @@ python -m arebic --network district --compare --workers 4 --duration 300 --scale
 
 ### 세 시드의 결과
 
-전체망 CSV · 부분망 CSV
+전체망 시드별 결과 · 부분망 시드별 결과 · 전체망 신호 후보 · 부분망 신호 후보 · SUMO 충돌 기록
 
-시드 1~3을 각각 300초, 0.5초 간격, CV 50%로 실행했다. 전체망은 원본 수요의 25%, 부분망은 50%를 사용했다. 아래 표는 **같은 도로망 안에서** 읽는다. 18회 모두 SUMO 충돌과 강제 이동은 0건이었다.
+빈 도로에서 시작해 시드 1~3을 각각 3,600초간 실행했다. CV 배정 확률은 50%, 관측 간격은 0.5초다. 세 시드 모두 전체망에서는 수요 비례 평균 녹색 8초, 부분망에서는 16초가 선정됐다. 아래 대수와 건수는 세 번의 합계다. 시드당 출발 요청은 전체망 17,071대, 부분망 6,494대다.
 
-| 도로망 | 방식 | 요청 | 미출발 | 운행 중 | 도착 | 요청당 지체(초) | SSAM 상충 | 1,000대·km당 상충 |
-|---|---|---:|---:|---:|---:|---:|---:|---:|
-| 전체망 | 고정 신호 | 1,021 | 1 | 998 | 22 | 48.17 | 75 | 50.72 |
-| 전체망 | 최적화 신호 | 1,021 | 1 | 997 | 23 | 42.95 | 70 | 45.08 |
-| 전체망 | AReBIC | 1,021 | 1 | 980 | 40 | 6.20 | 8 | 3.88 |
-| 부분망 | 고정 신호 | 792 | 3 | 774 | 15 | 66.47 | 282 | 303.65 |
-| 부분망 | 최적화 신호 | 792 | 6 | 772 | 14 | 55.90 | 269 | 257.18 |
-| 부분망 | AReBIC | 792 | 2 | 754 | 36 | 21.88 | 146 | 104.22 |
+| 도로망 | 방식 | 요청 | 미출발 | 운행 중 | 도착 | 요청당 지체(초) | SSAM 상충 | 1,000대·km당 상충 | SUMO 충돌 | 강제 이동 |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 전체망 | 고정 신호 | 51,213 | 12,051 | 24,948 | 14,214 | 1,062.83 | 66,609 | 279.02 | 5 | 5 |
+| 전체망 | 최적화 신호 | 51,213 | 12,351 | 23,645 | 15,217 | 1,035.99 | 76,249 | 318.04 | 0 | 0 |
+| 전체망 | AReBIC | 51,213 | 4,951 | 27,279 | 18,983 | 829.64 | 44,569 | 165.40 | 13 | 12 |
+| 부분망 | 고정 신호 | 19,482 | 9,795 | 5,353 | 4,334 | 1,344.25 | 16,249 | 609.77 | 0 | 0 |
+| 부분망 | 최적화 신호 | 19,482 | 7,104 | 4,808 | 7,570 | 1,033.55 | 22,658 | 539.43 | 0 | 0 |
+| 부분망 | AReBIC | 19,482 | 6,761 | 4,872 | 7,849 | 983.98 | 19,661 | 461.84 | 0 | 0 |
 
-총 지체는 차량별 출발 대기와 주행 중 SUMO의 시간 손실을 더한다. 종료까지 출발하지 못한 차량은 출발 요청부터 종료까지 기다린 시간을 포함한다. 요청당 지체는 총 지체를 총 요청 수로 나눈 값이다. 상충률은 SSAM 상충 건수 합계를 미도착 차량까지 포함한 총주행 거리로 나눠 1,000대·km 기준으로 환산한다.
+- **전체망**에서 AReBIC은 고정 신호보다 요청당 지체가 21.9%, 주행거리당 상충이 40.7% 적었다. SUMO 충돌은 5건에서 13건으로 늘었다. AReBIC의 13건은 모두 우선통행 노드인 32번(2건), 82번(6건), 335번(5건)에서 기록됐다. 82번에서는 측면 충돌이 반복됐다. 신호 교차로 밖에서도 제어 방식에 따라 차량의 도착 양상이 달라질 수 있다.
+- **부분망**에서 AReBIC은 고정 신호보다 도착 대수가 81.1% 많았다. 총주행 거리가 26,648대·km에서 42,571대·km로 늘면서 상충 건수는 21.0% 증가했고 주행거리당 상충은 24.3% 감소했다. 최적화 신호와 비교하면 요청당 지체는 4.8%, 주행거리당 상충은 14.4% 감소했다. 세 방식 모두 SUMO 충돌·강제 이동이 없었다.
 
-대부분 차량이 아직 운행 중인 짧은 표본이다. 최적화한 신호도 전체망 시드 3에서 고정 신호보다 SSAM 상충이 14건에서 24건으로 늘었다. 결과를 실제 도로의 안전성이나 장시간 정상 상태의 성능으로 일반화하지 않는다. 일부 지점의 SUMO SSM 산출 경고는 별도 표시한다.
+총 지체는 출발 대기와 주행 중 SUMO의 시간 손실을 더한 값이다. 미출발 차량은 출발 요청부터 종료까지의 대기를 포함한다. 요청당 지체는 총 지체를 총 요청 수로, 상충률은 SSAM 상충 합계를 미도착 차량까지 포함한 총주행 거리로 나눠 계산한다. 상충률 단위는 1,000대·km당 건수다. 1시간 종료 시점에 미출발과 운행 중인 차량이 많다. 차량이 전부 도착할 때까지의 통행 시간이나 실제 도로의 사고 위험으로 해석할 수 없다.
+
+### 한 시간 실험 재현
+
+[SSAM 콘솔 설치](#교통안전-분석)를 마치고 새 출력 폴더를 사용한다. 공개 실험은 CPU와 [libsumo](https://sumo.dlr.de/docs/Libsumo.html) 1.29.0으로 탐색과 평가를 모두 수행했다. 일반 TraCI 소켓 연결과 결과가 달라질 수 있어 실행 환경을 일치시킨다. 전체 실험에는 수십 GB의 여유 공간을 권장한다. `python -m arebic.ssam`은 압축 FCD 변환을 빠르게 하는 선택적 C++14 빌드로 Expat과 zlib가 필요하다. 빌드하지 않으면 Python 변환기를 사용한다.
 
 ```sh
-python -m arebic --network va --compare --replications 3 --workers 4 --duration 300 --scale 0.25 --penetration 0.5 --ssam --output runs/va-three
-python -m arebic --network district --compare --replications 3 --workers 4 --duration 300 --scale 0.5 --penetration 0.5 --ssam --output runs/district-three
+python -m pip install libsumo==1.29.0
+python -m arebic.ssam
+LIBSUMO_AS_TRACI=quiet python -m arebic --network va --compare --replications 3 --ssam-only --workers 4 --duration 3600 --scale 1 --penetration 0.5 --output runs/hour/va
+LIBSUMO_AS_TRACI=quiet python -m arebic --network district --compare --replications 3 --ssam-only --workers 4 --duration 3600 --scale 1 --penetration 0.5 --output runs/hour/district
+python -m arebic.hourly --root runs/hour
 ```
 
-반복 실행은 각 시드에서 독립적으로 최적화하고 세 방식을 비교한다. `seed-번호/`에 개별 결과를 보존하고 상위 `comparison.csv`에 모든 실행을 모은다. `comparison.json`의 `pooled`는 총 요청 수와 총주행 거리로 가중한 결과다. 한 방식만 실행할 때는 `--compare` 대신 `--mode fixed`, `--optimize`, `--mode arebic` 중 하나를 쓰고 `--replications`를 생략한다. 단독 고정 신호 또는 AReBIC 한 번만 실행할 때는 `--workers`도 생략한다.
+네트워크별 `comparison.csv`에는 9개 실행이, `comparison.json`의 `pooled`에는 가중 합산 결과가 들어간다. 시드별 `search/optimization.csv`에는 신호 후보 6개가 기록된다. 마지막 명령은 시드 1의 궤적과 세 시드의 결과를 검증해 `docs/hour.js`, `docs/tracks/`와 CSV를 갱신한다. 이후 `docs/index.html`을 열면 된다.
+
+간단히 시험할 때는 한 네트워크에서 `--replications 3`을 빼고 `--duration 120 --replay`로 바꿔 별도 폴더에 실행한다. **기록 열기**에서 `comparison.replay.json`을 선택하면 세 방식을 함께 비교할 수 있다. 장시간 실험은 단일 JSON이 매우 커지므로 위의 분 단위 재생을 권장한다.
 
 ## 멀티코어와 GPU
 
@@ -128,6 +135,8 @@ python -m arebic --gpu --duration 120 --ssam --replay --output runs/metal
 python -m arebic.build_ssam
 python -m arebic --duration 120 --step 0.1 --ssam --replay --output runs/safety
 ```
+
+장시간 VA 실험에서는 SUMO SSM을 동시에 켰을 때의 메모리 사용량을 줄이기 위해 `--ssam-only`로 SSAM만 실행했다. TTC 1.5초, PET 5초를 적용했고 SSM 전용 열은 비워 두었다. 충돌과 강제 이동은 SUMO에서 계속 수집한다. 3,600초 이상 VA 실험에서는 `fcd.xml.gz`로 저장하고 분석 성공 후 다시 생성할 수 있는 `vehicles.trj`를 제거한다. `vehicles.ids.json`, 압축 궤적과 SSAM 결과는 남긴다.
 
 빌더는 공식 `SSAMDLL.zip`의 SHA-256을 확인하고 Windows DLL 선언을 제외해 로컬 `build/arebic-ssam`을 만든다. 원본 소스와 실행 파일은 배포에 포함하지 않는다. 내려받은 파일이 있으면 `--archive /path/to/SSAMDLL.zip`을 사용한다. 호환 콘솔의 절대 경로를 `SSAM_BIN`으로 지정해도 된다. SSAM 자체의 이용·배포 조건은 [원 저장소](https://github.com/usdot-jpo-codehub/SSAM)를 확인한다.
 
@@ -203,9 +212,10 @@ cmp runs/full/demand.rou.xml runs/full-fixed/demand.rou.xml
 ```sh
 python -m arebic.build_ssam
 python -m unittest discover -v
+node tests/check_stream.js
 python -m arebic.examples
 ```
 
-테스트는 원본 격자, 차로 연결, 수요 보존, 예약 시간, 실제 TraCI와 SSAM 연동을 검사한다. Metal 장치나 SSAM을 사용할 수 없으면 해당 통합 테스트는 건너뛴다. 마지막 명령은 SSAM을 사용해 웹 예제 11개와 600초 신호 비교표를 다시 만든다. GitHub Pages의 게시 원본은 `main` 브랜치의 `/docs`다.
+테스트는 원본 격자, 차로 연결, 수요 보존, 예약 시간, 실제 TraCI와 SSAM 연동을 검사한다. Metal 장치나 SSAM을 사용할 수 없으면 해당 통합 테스트는 건너뛴다. Node.js로 360개 궤적 파일의 해시와 디코딩 결과를 확인한다. 마지막 명령은 SSAM을 사용해 단일 교차로 예제 5개와 600초 신호 비교표를 다시 만든다. VA 예제 6개는 [한 시간 실험 재현](#한-시간-실험-재현) 절차를 따른다. GitHub Pages의 게시 원본은 `main` 브랜치의 `/docs`다.
 
 버스 우선제어는 추가 구현이 필요하다. [MODEL.md](MODEL.md)에 원본 파일별 대응, 시간과 단위 보정, 차로 선택 확률, 신호 주기 가정을 정리했다. 연동 방식은 [SUMO 공식 문서](https://sumo.dlr.de/docs/index.html)와 [Python TraCI 안내](https://sumo.dlr.de/docs/TraCI/Interfacing_TraCI_from_Python.html)를 참고한다.

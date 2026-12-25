@@ -38,24 +38,39 @@ a { color: var(--muted); text-decoration: none }
 .dashboard { display: grid; grid-template-columns: minmax(0, 1fr) minmax(310px, 28%); gap: 18px }
 .player, aside section, .analysis section { background: white; border-radius: 16px; border: 1px solid var(--rule); overflow: hidden }
 .player { display: flex; flex-direction: column }
+#junctionControls { display: flex; gap: 10px; align-items: center; padding: 10px 16px; font-size: 13px; color: var(--muted) }
+#junctionControls label { font-weight: 700; color: #143944; white-space: nowrap }
+#junction { min-width: 0; color: #173b44; text-overflow: ellipsis }
+#busy { background: #e1f5ef; border-radius: 7px; color: var(--teal); padding: 8px 10px; font-weight: 650; gap: 6px; white-space: nowrap }
+#junctionControls span { margin-left: auto; word-break: keep-all; font-size: 12px }
 .map { flex: 1; min-height: clamp(425px, 58vh, 650px); background: #0d232e; position: relative; color: white }
 canvas { position: absolute; width: 100%; height: 100%; inset: 0 }
 #cars { touch-action: none; cursor: grab; outline-offset: -4px }
 #cars:active { cursor: grabbing }
-#cars.overview { touch-action: pan-y; cursor: default }
+#cars.overview { cursor: default }
+#cars.target { cursor: pointer }
 .legend, .north, .zoom, #vehicle { position: absolute }
 .legend, .north, #vehicle { pointer-events: none }
 .legend { left: 12px; top: 11px; padding: 8px; background: #0d232ed9; border-radius: 8px; font-size: 12px; font-weight: 550; display: grid; gap: 8px; line-height: 1.35 }
 .legend span { display: flex; align-items: center; gap: 8px }
 .legend span:before { content: ""; width: 11px; height: 6px; border-radius: 2px; background: #60f0d5 }
 .legend span:nth-child(2):before { background: #e9edef }
-.legend span:last-child:before { background: transparent; outline: 2px solid #ffcf66; outline-offset: 1px }
+#grantKey:before { background: transparent; outline: 2px solid #ffcf66; outline-offset: 1px }
+#junctionKey:before { width: 8px; height: 8px; border-radius: 50%; background: #0a2d45; border: 1.5px solid #94c6ff }
 .north { top: 20px; right: 24px; font-size: 11px; font-weight: bold; color: #d8e7ee }
 .north:after { content: ""; display: block; height: 16px; background: currentColor; clip-path: polygon(50% 0, 100% 100%, 50% 73%, 0 100%) }
 .zoom { display: flex; bottom: 16px; right: 16px; background: #243e4b; border: 1px solid #45606a; border-radius: 8px }
 .zoom button { width: 36px; height: 34px; font-size: 19px }
 .zoom button + button { border-left: 1px solid #45606a }
-#vehicle { left: 14px; bottom: 12px; background: #051319; border-radius: 6px; font-size: 13px; padding: 7px 11px; max-width: 65%; overflow-wrap: anywhere }
+#vehicle, #tracking, #buffer { background: #061b24f2; border: 1px solid #49626c; border-radius: 8px; font-size: 13px; padding: 7px 11px; overflow-wrap: anywhere }
+#vehicle { left: 14px; bottom: 56px; max-width: calc(100% - 28px) }
+#tracking, #buffer { position: absolute; display: flex; align-items: center; gap: 11px; left: 50%; transform: translateX(-50%) }
+#tracking { width: max-content; max-width: calc(100% - 288px); bottom: 15px; padding: 3px 4px 3px 12px; border-color: #94c6ff }
+#trackedId { font-weight: 700; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: #a9d4ff }
+#trackedSpeed { white-space: nowrap; font-variant-numeric: tabular-nums }
+#unfollow { color: #bed0d8; font-size: 21px; width: 30px; height: 30px; flex-shrink: 0 }
+#buffer { width: max-content; max-width: 92%; top: 50%; transform: translate(-50%, -50%); padding: 12px 16px; word-break: keep-all }
+#retry { white-space: nowrap; font-weight: 650; color: #69efcf; min-height: 30px }
 fieldset { gap: 15px; min-width: 0; border: 0; padding: 16px 20px }
 #toggle { background: var(--teal); color: white; width: 40px; height: 40px; border-radius: 50%; flex-shrink: 0 }
 #toggle svg { fill: currentColor; stroke: none }
@@ -87,12 +102,20 @@ dd { font-weight: 650; font-size: 15px }
 .analysis { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); column-gap: 18px }
 .analysis section { margin-top: 18px; padding: 22px 24px; min-width: 0 }
 .analysis p { font-size: 13px; line-height: 1.6; margin-top: 14px; color: var(--muted); word-break: keep-all }
-#geometryWarning, #policyWarning, #mismatch { padding: 9px 12px; color: #773e11; background: #fff3dc; border-radius: 7px }
+#geometryWarning, #policyWarning, #policyIncidents, #mismatch { padding: 9px 12px; color: #773e11; background: #fff3dc; border-radius: 7px }
 #policyComparison { margin-top: 18px; padding: 22px 24px; background: #fff; border: 1px solid var(--rule); border-radius: 16px }
 .policyHeading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px }
 #policyComparison p { color: var(--muted); margin-top: 10px; font-size: 13px; line-height: 1.6; word-break: keep-all }
 #policyComparison #matchedDemand { margin-top: 4px; color: var(--teal); font-weight: 600 }
-#policyComparison #policyWarning, #policyComparison #mismatch { color: #773e11 }
+#downloads { display: flex; flex-wrap: wrap; gap: 8px 16px }
+#downloads a { font-weight: 650; color: var(--teal); text-decoration: underline; text-underline-offset: 3px }
+.resultTools { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; font-size: 13px; margin-top: 14px }
+#samples { display: flex; border-radius: 8px; border: 1px solid #becfcd; overflow: hidden }
+#samples button { font-size: 13px; font-weight: 650; color: var(--muted); padding: 8px 12px; outline-offset: -3px }
+#samples button + button { border-left: 1px solid #becfcd }
+#samples button[aria-pressed=true] { background: #def3ef; color: var(--teal) }
+#policyComparison #poolNote { color: var(--teal); font-weight: 550 }
+#policyComparison #policyWarning, #policyComparison #policyIncidents, #policyComparison #mismatch { color: #773e11 }
 .policies { display: flex; background: #e9f0f0; gap: 3px; padding: 4px; border-radius: 10px }
 .policies button { padding: 9px 15px; font-size: 14px; font-weight: 650; color: #455f65; border-radius: 7px }
 .policies button[aria-pressed=true] { background: var(--teal); color: white }
@@ -100,6 +123,7 @@ dd { font-weight: 650; font-size: 15px }
 .policyTables table { table-layout: fixed; margin-top: 16px; font-size: 14px }
 .policyTables caption { text-align: left; margin-bottom: 12px; font-size: 16px; font-weight: 680 }
 .policyTables td, .policyTables th { padding: 9px 7px; border-bottom: 1px solid var(--rule); white-space: normal }
+.policyTables td { overflow-wrap: anywhere }
 .policyTables th:first-child { width: 34%; padding-left: 0; font-size: 13px; font-weight: 550 }
 .policyTables small { font-size: 12px; font-weight: 450; color: var(--muted) }
 .policyTables th small { display: inline-block; margin-left: 2px }
@@ -112,7 +136,10 @@ dd { font-weight: 650; font-size: 15px }
 #adviceTotals { color: var(--teal); font-weight: 650 }
 .eventNav { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 6px; margin-top: 10px }
 .eventNav button { width: 36px; height: 36px; border-radius: 7px; background: #e7f2f1; color: var(--teal); font-size: 23px }
-#conflict { width: 100%; font-size: 13px; text-overflow: ellipsis }
+#conflict, #eventWindow, #incident { width: 100%; font-size: 13px; text-overflow: ellipsis }
+#incidentControls { margin: 14px 0; padding: 10px; border: 1px solid #edd0cb; border-radius: 8px; background: #fff8f7 }
+#incidentControls p { margin-top: 7px }
+#eventWindow { margin-top: 14px }
 #eventPair:not(:empty) { display: block; font-size: 13px; font-weight: 650; color: var(--teal); margin-top: 10px; overflow-wrap: anywhere }
 #eventControls p { margin-top: 7px }
 .regional { padding: 24px 0 20px; margin-top: 14px; border-block: 1px solid var(--rule) }
@@ -155,6 +182,7 @@ pre { overflow-x: auto; color: #dafffa; background: #10333f; padding: 14px; bord
 @media (min-width: 946px) and (max-width: 1110px) {
   .policyTables td, .policyTables th { padding-inline: 4px }
   .policyTables .primaryMetric td { font-size: 14px }
+  #junctionControls span { display: none }
 }
 @media (max-width: 945px) {
   .dashboard { grid-template-columns: 1fr }
@@ -177,6 +205,11 @@ pre { overflow-x: auto; color: #dafffa; background: #10333f; padding: 14px; bord
   .config label { display: none }
   #example { max-width: 57vw; font-size: 13px }
   .map { min-height: clamp(235px, 98vw, 65vh) }
+  #junctionControls { gap: 7px; padding: 8px 10px; font-size: 12px }
+  #junctionControls span { display: none }
+  #junction { flex: 1; font-size: 12px }
+  #busy { padding: 9px 7px; gap: 4px }
+  #tracking { bottom: 57px; max-width: calc(100% - 16px); font-size: 12px; gap: 8px }
   .legend { top: 5px; left: 5px; font-size: 10px; gap: 6px }
   .north { top: 12px; right: 17px }
   .zoom { bottom: 10px; right: 10px }
@@ -205,7 +238,7 @@ pre { overflow-x: auto; color: #dafffa; background: #10333f; padding: 14px; bord
 }
 @media (max-width: 355px) {
   #open svg { display: none }
-  #vehicle { max-width: 48% }
+  #busy svg { display: none }
 }
 @media (min-width: 946px) and (max-height: 800px) {
   nav { height: 54px }

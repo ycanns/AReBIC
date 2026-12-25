@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from arebic.comparison import POLICIES, evaluate_region, repeat_comparison
+from arebic.comparison import POLICIES, evaluate_region, pool_trials, repeat_comparison
 from arebic.simulation import Experiment, _regional_metrics
 
 
@@ -66,3 +66,32 @@ class ComparisonTests(unittest.TestCase):
             self.assertEqual(row["delay_per_request_s"], 6)
             self.assertEqual(row["ssm_per_1000_vehicle_km"], 1000)
             self.assertTrue(row["ssm_geometry_warning"])
+
+    def test_offline_safety_pool_preserves_counts_and_missing_instruments(self):
+        rows = [dict(policy=p, requested=10, not_departed=2, in_network=4, arrived=4,
+                     departed=8, total_delay_s=30, system_time_s=50, vehicle_km=km,
+                     ssam_conflicts=5, ssam_min_ttc_s=ttc, collisions=1, teleports=1)
+                for p in POLICIES for km, ttc in [(20, None), (80, .2)]]
+        for result in pool_trials("va", 2, rows)["pooled"]:
+            self.assertEqual(result["ssam_per_1000_vehicle_km"], 100)
+            self.assertEqual(result["ssam_min_ttc_s"], .2)
+            self.assertEqual(result["collisions"], 2)
+            self.assertEqual(result["system_time_s"], 100)
+            self.assertNotIn("ssm_conflicts", result)
+        with self.assertRaisesRegex(ValueError, "Incomplete group"):
+            pool_trials("va", 2, rows[:-1])
+
+    def test_offline_safety_keeps_all_vehicles_without_ssm(self):
+        from arebic.assessment import check_ssam
+        try:
+            check_ssam()
+        except RuntimeError as error:
+            self.skipTest(str(error))
+        exp = Experiment(network="district", duration=30, penetration=.5,
+                         ssam_only=True, ssam=True)
+        report = evaluate_region(exp, self.directory, workers=3)
+        for row in report["results"]:
+            self.assertEqual(row["ssam_trajectory"]["timesteps"], 60)
+            self.assertEqual(row["ssam_trajectory"]["vehicles"], row["departed"])
+            self.assertNotIn("ssm_conflicts", row)
+            self.assertFalse((self.directory / row["policy"] / "ssm.xml").exists())

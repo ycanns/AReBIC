@@ -48,12 +48,15 @@ class Experiment:
     ssam: bool = False
     regional_plan: str = "fixed"
     selected_plan: bool = False
+    ssam_only: bool = False
 
     @property
     def policy(self):
         return "optimized" if self.selected_plan or self.regional_plan != "fixed" else self.mode
 
     def validate(self) -> None:
+        if self.ssam_only and (not self.ssam or self.safety or self.network == "single"):
+            raise ValueError("SSAM-only requires a regional SSAM run without SUMO SSM")
         if self.network not in ("single", "district", "va"):
             raise ValueError("Unknown network")
         if self.selected_plan or self.regional_plan != "fixed":
@@ -238,7 +241,8 @@ def run(experiment: Experiment, directory: Path, *, gui=False, replay=False) -> 
         check_ssam()
     if not experiment.ssam and (directory / "vehicles.trj").exists():
         raise ValueError("Existing SSAM outputs. Use --ssam or a new --output.")
-    if not (experiment.safety or experiment.ssam) and (directory / "ssm.xml").exists():
+    use_ssm = (experiment.safety or experiment.ssam) and not experiment.ssam_only
+    if not use_ssm and (directory / "ssm.xml").exists():
         raise ValueError("Existing SSM outputs. Use --safety or a new --output.")
     if experiment.network == "single":
         config = build_scenario(directory, experiment.duration, experiment.seed, experiment.scale,
@@ -249,6 +253,7 @@ def run(experiment: Experiment, directory: Path, *, gui=False, replay=False) -> 
         from .regional import build_region
         config, network = build_region(directory, experiment, binary("netconvert"))
     regional = experiment.network != "single"
+    compact_fcd = regional and experiment.duration >= 3600
     trip_output = "all_tripinfo.xml" if regional else "tripinfo.xml"
     command = [binary("sumo-gui" if gui else "sumo"), "-c", str(config),
                "--threads", str(experiment.threads),
@@ -259,10 +264,10 @@ def run(experiment: Experiment, directory: Path, *, gui=False, replay=False) -> 
                "--no-step-log", "--duration-log.disable"]
     if regional:
         command.extend(["--tripinfo-output.write-unfinished", "true"])
-    if experiment.safety or experiment.ssam:
+    if use_ssm:
         command.extend(ssm_options(directory))
     if experiment.ssam:
-        command.extend(ssam_options(directory))
+        command.extend(ssam_options(directory, compressed=compact_fcd))
     if gui:
         command.extend(["--start", "--quit-on-end"])
     stats = dict(departed=0, arrived=0, teleports=0, grants=0, speed_commands=0, releases=0)
@@ -283,6 +288,11 @@ def run(experiment: Experiment, directory: Path, *, gui=False, replay=False) -> 
         events = csv.writer(stack.enter_context(
             (directory / "events.csv").open("w", newline="", encoding="utf8")))
         events.writerow(EVENT_COLUMNS + (["junction"] if regional else []))
+        # In an hour-long run the compressed FCD is also the trajectory
+        # source for the web player. SUMO does not store reservation status.
+        grants = None
+        if compact_fcd and experiment.ssam and experiment.mode == "arebic":
+            grants = stack.enter_context((directory / "grants.csv").open("w", encoding="utf8"))
         if replay:
             stream = stack.enter_context((directory / "replay.json").open("w", encoding="utf8"))
             header = dict(asdict(experiment), center=network.center, lanes=network.lanes)
@@ -312,6 +322,8 @@ def run(experiment: Experiment, directory: Path, *, gui=False, replay=False) -> 
                         traci.vehicle.subscribe(vid, fields)
                     vehicles = traci.vehicle.getAllSubscriptionResults()
                     granted = control.tick(now, vehicles) if control else set()
+                    if grants is not None:
+                        grants.write(",".join(sorted(granted)) + "\n")
                     if replay:
                         frame = [now, stats["arrived"], list(_replay_frame(vehicles, granted))]
                         if step:
@@ -341,12 +353,12 @@ def run(experiment: Experiment, directory: Path, *, gui=False, replay=False) -> 
         fixed = experiment.mode == "fixed" and experiment.network == "single"
         result["greens"] = list(experiment.greens) if fixed else None
         result["min_greens"] = list(experiment.min_greens) if fixed else None
-        if experiment.safety or experiment.ssam:
+        if use_ssm:
             with (directory / "sumo.log").open(encoding="utf8", errors="replace") as warnings:
                 geometry = any("Cannot compute SSM" in line for line in warnings)
             result.update(safety=True, ssm_geometry_warning=geometry, **summarize_safety(directory))
         if experiment.ssam:
-            result.update(summarize_ssam(directory))
+            result.update(summarize_ssam(directory, retain_trajectory=not compact_fcd))
         if regional:
             for key in ("ssm", "ssam"):
                 if key + "_conflicts" in result:

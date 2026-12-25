@@ -3,6 +3,7 @@
 from concurrent.futures import ProcessPoolExecutor
 import csv
 from dataclasses import replace
+from hashlib import sha256
 import json
 import shutil
 from multiprocessing import get_context
@@ -74,7 +75,8 @@ def evaluate_region(experiment: Experiment, directory: Path, *, compare=True,
     directory = Path(directory).resolve()
     if directory.exists() and any(directory.iterdir()):
         raise ValueError(f"Use an empty --output directory for regional comparison: {directory}")
-    base = replace(experiment, mode="fixed", backend="cpu", regional_plan="fixed", safety=True)
+    base = replace(experiment, mode="fixed", backend="cpu", regional_plan="fixed",
+                   safety=not experiment.ssam_only)
     selection = search(base, directory / "search", workers=workers)
     chosen = selection["best_plan"]
     policies = POLICIES if compare else ("optimized",)
@@ -91,14 +93,36 @@ def evaluate_region(experiment: Experiment, directory: Path, *, compare=True,
     else:
         rows = [_final(*job) for job in args]
 
-    reference = (directory / "search/fixed/demand.rou.xml").read_bytes()
+    report = verify_region(directory, directory / "search", selection, policies, rows)
+    if compare and replay:
+        _bundle(directory, policies)
+    _publish(directory, report)
+    return report
+
+
+def verify_region(directory, search_directory, selection, policies, rows):
+    """Apply the same checks to staged jobs and sequential comparison runs."""
+    if len(rows) != len(policies) or not selection["best_plan"]:
+        raise ValueError("Expected all policies and a feasible timing plan")
+    reference = (search_directory / "fixed/demand.rou.xml").read_bytes()
+    if sha256(reference).hexdigest() != selection["demand_sha256"]:
+        raise RuntimeError("Demand fingerprint does not match the screened input")
+    for candidate in selection["results"]:
+        trial = search_directory / candidate["plan"]
+        if (trial / "demand.rou.xml").read_bytes() != reference:
+            raise RuntimeError(f"Demand changed in {trial}")
     for name, row in zip(policies, rows):
         dest = directory / name
         if (row["policy"] != name or row["demand_sha256"] != selection["demand_sha256"]
                 or (dest / "demand.rou.xml").read_bytes() != reference):
             raise RuntimeError(f"Mismatch in paired demand or policy at {dest}")
+        for key in ("seed", "network", "duration", "step", "scale", "penetration", "sumo_version"):
+            if row[key] != selection["best"][key]:
+                raise RuntimeError(f"Mismatched {key} at {dest}")
         plan = row["regional_plan"]
-        expected = directory / "search" / plan / "network.net.xml"
+        if plan != (selection["best_plan"] if name == "optimized" else "fixed"):
+            raise RuntimeError(f"Wrong signal plan for {name} at {dest}")
+        expected = search_directory / plan / "network.net.xml"
         if (dest / "network.net.xml").read_bytes() != expected.read_bytes():
             raise RuntimeError(f"Network changed during reproduction of {name}")
         if name != "arebic":
@@ -108,12 +132,8 @@ def evaluate_region(experiment: Experiment, directory: Path, *, compare=True,
                 if row[key] != screen[key]:
                     raise RuntimeError(f"Reproducing {name} changed {key}. Inspect {dest}")
 
-    report = dict(network=experiment.network, demand_sha256=selection["demand_sha256"],
-                  best_plan=chosen, objective=selection["objective"], results=rows)
-    if compare and replay:
-        _bundle(directory, policies)
-    _publish(directory, report)
-    return report
+    return dict(network=rows[0]["network"], demand_sha256=selection["demand_sha256"],
+                best_plan=selection["best_plan"], objective=selection["objective"], results=rows)
 
 
 def repeat_comparison(experiment: Experiment, directory: Path, *, replications: int,
@@ -132,24 +152,37 @@ def repeat_comparison(experiment: Experiment, directory: Path, *, replications: 
         report = evaluate_region(replace(experiment, seed=seed), directory / f"seed-{seed}",
                                  workers=workers, replay=replay)
         rows.extend(report["results"])
+    report = pool_trials(experiment.network, replications, rows)
+    _publish(directory, report)
+    return report
+
+
+def pool_trials(network, replications, rows):
+    """Use exposure-weighted rates. Missing instruments stay absent."""
     pooled = []
     for name in POLICIES:
         group = [row for row in rows if row["policy"] == name]
+        if len(group) != replications:
+            raise ValueError(f"Incomplete group for {name}")
         metrics = ("requested", "not_departed", "in_network", "arrived", "total_delay_s",
-                   "vehicle_km", "ssm_conflicts", "collisions", "teleports")
-        if experiment.ssam:
-            metrics += ("ssam_conflicts",)
+                   "vehicle_km", "collisions", "teleports")
+        for field in ("departed", "system_time_s", "ssam_conflicts", "ssm_conflicts"):
+            if any(field in r for r in group):
+                metrics += (field,)
         totals = {k: round(sum(r[k] for r in group), 6) for k in metrics}
         totals["policy"] = name
-        totals["ssm_geometry_warning"] = any(r["ssm_geometry_warning"] for r in group)
+        if "ssm_conflicts" in totals:
+            totals["ssm_geometry_warning"] = any(r["ssm_geometry_warning"] for r in group)
         totals["delay_per_request_s"] = (round(totals["total_delay_s"] / totals["requested"], 3)
                                         if totals["requested"] else None)
         for key in ("ssam", "ssm"):
             if key + "_conflicts" in totals:
+                for suffix in ("_min_ttc_s", "_min_pet_s"):
+                    field = key + suffix
+                    totals[field] = min((r[field] for r in group if r.get(field) is not None),
+                                        default=None)
                 totals[key + "_per_1000_vehicle_km"] = (
                     round(totals[key + "_conflicts"] * 1000 / totals["vehicle_km"], 3)
                     if totals["vehicle_km"] else None)
         pooled.append(totals)
-    report = dict(network=experiment.network, replications=replications, results=rows, pooled=pooled)
-    _publish(directory, report)
-    return report
+    return dict(network=network, replications=replications, results=rows, pooled=pooled)

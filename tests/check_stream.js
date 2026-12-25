@@ -1,0 +1,117 @@
+"use strict";
+
+// node tests/check_stream.js [directory]
+// Use the browser decoder without a server. An explicit directory also accepts
+// a work-in-progress, single-network preview without pooled results.
+const assert = require("node:assert/strict");
+const {createHash} = require("node:crypto");
+const fs = require("node:fs");
+const path = require("node:path");
+const preview = Boolean(process.argv[2]);
+const root = preview ? path.resolve(process.argv[2]) : path.join(__dirname, "../docs");
+const loaded = new Set();
+global.window = {AREBIC_DEMOS: {}};
+global.document = {
+  createElement(tag) {
+    assert.equal(tag, "script");
+    return {remove() {}};
+  },
+  head: {
+    append(script) {
+      assert.match(script.src, /^tracks\/[a-f0-9]{20}\.js$/);
+      const key = path.basename(script.src, ".js");
+      const source = fs.readFileSync(path.join(root, script.src), "utf8");
+      const prefix = 'window.AREBIC_STREAM.accept("' + key + '","';
+      assert(source.startsWith(prefix) && source.endsWith('");\n'), script.src);
+      const payload = source.slice(prefix.length, -4);
+      const hash = createHash("sha256").update(Buffer.from(payload, "base64")).digest("hex");
+      assert.equal(hash.slice(0, 20), key, script.src);
+      loaded.add(key);
+      window.AREBIC_STREAM.accept(key, payload);
+      script.onload();
+    }
+  }
+};
+require(path.join(root, "hour.js"));
+require(path.join(root, "stream.js"));
+const {ensure, hydrate} = window.AREBIC_STREAM;
+
+async function checkRecord(record) {
+  const {summary, frames, block, chunks, conflicts} = record;
+  assert.equal(frames.length, 7200);
+  assert.equal(block, 120);
+  assert.equal(chunks.length, 60);
+  assert.equal(summary.requested, summary.network === "va" ? 17071 : 6494);
+  assert.equal(summary.scale, 1);
+  assert.equal(summary.duration, 3600);
+  assert.equal(summary.step, 0.5);
+  assert.match(summary.demand_sha256, /^[a-f0-9]{64}$/);
+  assert.equal(summary.requested, summary.not_departed + summary.in_network + summary.arrived);
+  assert.equal(conflicts.length, summary.ssam_conflicts);
+  if (!preview) {
+    assert.equal(record.incidents.length, summary.collisions);
+    assert.equal(record.pooled.requested, 3 * summary.requested);
+  }
+  let observed = 0, granted = 0, arrived = 0;
+  for (let i = 0; i < frames.length; i++) {
+    // Cross all minute boundaries exactly as the player does. Interior
+    // frames must already be available synchronously after each ensure.
+    if (!i || (i + 1) % block === 0) await ensure(record, i);
+    else hydrate(record, i);
+    const [time, count, cars, kmh, active] = frames[i];
+    assert.equal(time, (i + 1) * 0.5);
+    assert(count >= arrived);
+    arrived = count;
+    assert.equal(cars.length, active);
+    if (i > 0) assert.equal(frames[i - 1][2], null);
+    if (i + 1 < frames.length) assert.equal(frames[i + 1][2].length, frames[i + 1][4]);
+    observed += active;
+    let speed = 0;
+    for (const car of cars) {
+      speed += car[4];
+      if (car[6]) granted++;
+    }
+    // Viewer speed is quantized to 0.1 m/s, the frame mean to 0.01 km/h.
+    if (active) assert(Math.abs(speed * 3.6 / active - kmh) < 0.186);
+    else assert.equal(kmh, null);
+    if (i % block === 0) {
+      const ids = new Set();
+      for (const [id, x, y, angle, v, cv, grant] of cars) {
+        assert.match(id, /^v\d+$/);
+        ids.add(id);
+        assert(Number.isFinite(x) && Number.isFinite(y) && angle >= 0 && angle < 360 && v >= 0);
+        assert.equal(typeof cv, "boolean");
+        assert.equal(typeof grant, "boolean");
+      }
+      assert.equal(ids.size, active);
+    }
+  }
+  assert.equal(arrived, summary.arrived);
+  assert.equal(frames.at(-1)[4], summary.in_network);
+  assert.equal(observed, summary.ssam_trajectory.records);
+  // Grants stay visible across multiple steps until the vehicle clears.
+  if (summary.policy === "arebic") assert(summary.grants > 0 && granted >= summary.grants);
+  else assert.equal(granted, 0);
+  console.log(summary.network, summary.policy, observed, "samples", granted, "granted samples");
+}
+
+async function main() {
+  const records = Object.values(window.AREBIC_DEMOS);
+  const networks = new Set(records.map(record => record.network));
+  assert(networks.size);
+  if (!preview) assert.deepEqual([...networks].sort(), ["district", "va"]);
+  for (const network of networks) {
+    const group = records.filter(record => record.network === network);
+    assert.deepEqual(group.map(record => record.policy).sort(), ["arebic", "fixed", "optimized"]);
+    assert.equal(new Set(group.map(record => record.demand_sha256)).size, 1);
+    for (const record of group) await checkRecord(record);
+  }
+  assert.equal(loaded.size, networks.size * 180);
+  await assert.rejects(ensure({...records[0]}, 0), /Unknown replay/);
+  console.log("Verified", loaded.size, "minute chunks");
+}
+
+main().catch(error => {
+  console.error(error);
+  process.exitCode = 1;
+});

@@ -1,10 +1,12 @@
 import csv
+import gzip
 import json
 from pathlib import Path
 import struct
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from arebic.ssam import export_trj
 
@@ -61,6 +63,37 @@ class SSAMExportTests(unittest.TestCase):
             actual = struct.unpack_from("<BiiB10f", data, offset)
             for value, target in zip(actual, expected):
                 self.assertAlmostEqual(value, target, places=5)
+
+    def test_gzipped_fcd_matches_reference_with_or_without_accelerator(self):
+        # Include an unaffected ID after a gap and a non-cardinal heading.
+        fcd = FCD.replace('angle="270"', 'angle="123.45"').replace(
+            '<timestep time="0"/>',
+            '<timestep time="0"><vehicle id="v0" lane="E_in_2" x="8" y="13" '
+            'angle="11.2" speed="0.35"/></timestep>')
+        self.fcd.write_text(fcd, encoding="utf8")
+        compressed = self.fcd.with_suffix(".xml.gz")
+        compressed.write_bytes(gzip.compress(self.fcd.read_bytes()))
+        reference = export_trj(self.fcd, self.network, self.trj)
+        def compare():
+            output = self.trj.with_name("compressed.trj")
+            self.assertEqual(export_trj(compressed, self.network, output), reference)
+            self.assertEqual(output.read_bytes(), self.trj.read_bytes())
+            self.assertEqual(output.with_suffix(".ids.json").read_bytes(),
+                             self.trj.with_suffix(".ids.json").read_bytes())
+        compare()
+        with patch("arebic.ssam._CONVERTER", self.trj.parent / "missing"):
+            compare()
+
+    def test_invalid_compressed_input_preserves_export(self):
+        path = self.fcd.with_suffix(".xml.gz")
+        self.trj.write_bytes(b"previous")
+        for content in (gzip.compress(FCD.encode())[:-3],
+                        gzip.compress(FCD.replace('id="v0"', 'id="car.5"').encode()),
+                        gzip.compress(FCD.replace('x="80"', 'x="nan"').encode())):
+            path.write_bytes(content)
+            with self.assertRaises((ValueError, EOFError, gzip.BadGzipFile)):
+                export_trj(path, self.network, self.trj)
+            self.assertEqual(self.trj.read_bytes(), b"previous")
 
     def test_offset_lanes_and_projected_vehicle_footprints(self):
         net = NETWORK.replace("<location ", '<location netOffset="4000,8000" ')

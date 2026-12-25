@@ -1,4 +1,4 @@
-"""Regenerate the browser examples using real SUMO and USDOT SSAM runs."""
+"""Regenerate single-junction examples. See arebic.hourly for the VA replays."""
 
 import argparse
 from dataclasses import replace
@@ -10,7 +10,6 @@ from tempfile import TemporaryDirectory, mkdtemp
 from shutil import copytree
 
 from .assessment import check_ssam
-from .comparison import POLICIES, evaluate_region
 from .optimize import optimize
 from .simulation import Experiment, run
 
@@ -28,7 +27,7 @@ def version_assets():
     """Keep prior GitHub Pages caches from mixing files across releases."""
     index = Path("docs/index.html")
     html = index.read_text(encoding="utf8")
-    for name in ("style.css", "viewer.js", "demo.js", "comparison.js"):
+    for name in ("style.css", "viewer.js", "demo.js", "comparison.js", "stream.js", "hour.js"):
         version = hashlib.sha256((index.parent / name).read_bytes()).hexdigest()[:12]
         pattern = '"' + re.escape(name) + r'(?:\?v=[0-9a-f]+)?"'
         html, count = re.subn(pattern, f'"{name}?v={version}"', html)
@@ -48,7 +47,6 @@ def main():
     examples = {}
     base = Experiment(safety=True, ssam=True)
     fixed = replace(base, mode="fixed")
-    region = replace(fixed, duration=300, penetration=0.5)
     Path("runs").mkdir(exist_ok=True)
     with TemporaryDirectory(prefix="examples-", dir="runs") as temp:
         for name, experiment in (
@@ -72,24 +70,6 @@ def main():
                 raise RuntimeError(f"Inspect collisions or teleports in {saved}")
             print(name, s["arrived"], s["ssm_conflicts"], s["ssam_conflicts"], s["greens"])
             examples[name] = record
-        for network, scale in (("va", 0.25), ("district", 0.5)):
-            directory = Path(temp) / network
-            evaluate_region(replace(region, network=network, scale=scale), directory,
-                            workers=4, replay=True)
-            for policy in POLICIES:
-                name = network if policy == "fixed" else f"{network}_{policy}"
-                path = directory / policy / "replay.json"
-                record = json.loads(path.read_text(encoding="utf8"))
-                s = record["summary"]
-                if s["collisions"] or s["teleports"]:
-                    saved = Path(mkdtemp(prefix="check-", dir="runs")) / network
-                    copytree(directory, saved)
-                    raise RuntimeError(f"Inspect collisions or teleports in {saved}")
-                # Publish 1 Hz replays. Both safety engines see every 0.5 s sample.
-                record["frames"] = record["frames"][1::2]
-                record["replay_step"] = 2 * region.step
-                print(name, s["total_delay_s"], s["ssam_conflicts"], s["regional_plan"])
-                examples[name] = record
         payload = json.dumps(examples, separators=(",", ":"), allow_nan=False)
         output = Path(temp) / "demo.js"
         output.write_text("window.AREBIC_DEMOS=" + payload + ";\n", encoding="utf8")

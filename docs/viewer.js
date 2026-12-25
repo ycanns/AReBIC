@@ -10,7 +10,9 @@ const policyButtons = [...document.querySelectorAll("[data-policy]")];
 const networkOf = record => record.network || "single";
 const policyOf = record => record.policy ?? record.summary.policy ?? record.mode;
 const bundled = new Map(Object.entries(window.AREBIC_DEMOS || {}));
-const requestedDemo = new URLSearchParams(window.location.search).get("demo");
+const query = new URLSearchParams(window.location.search);
+const requestedDemo = query.get("demo");
+let initialJunction = query.get("junction");
 let lastDemo = bundled.has(requestedDemo) ? requestedDemo
   : bundled.has("demo") ? "demo" : bundled.keys().next().value;
 let demos = bundled;
@@ -18,11 +20,15 @@ const laneWidth = 3.66;
 const stopLine = 3 * laneWidth + 6.5; // Matches the geometry in arebic/scenario.py
 let data, speeds, nextCars, width, height, scale;
 let frame = 0, zoom = 1, playing = false, clock = 0, previousTick, animation;
-let targets = [], drag, redraw;
-let focus, bounds, roadPath, maxZoom;
+let targets = [], drag, redraw, followed = null;
+let focus, bounds, roadPath, maxZoom, fitScale, roadLines, detail;
+let junctions = [], markers = [], selectedJunction = null;
+const pointers = new Map();
+let readGeneration = 0, buffering = false, pooled = false;
+let scrubTimer;
 let conflicts = [], selectedEvent = -1, eventFrame = -1;
 
-function valid(record) {
+function valid(record, remote = false) {
   const list = Array.isArray;
   const finite = Number.isFinite;
   const point = p => list(p) && p.length === 2 && p.every(n => finite(n) && Math.abs(n) < 1e10);
@@ -39,26 +45,142 @@ function valid(record) {
     record.lanes.every(lane => list(lane) && lane.length > 1 && lane.every(point)) &&
     list(record.frames) && record.frames.length &&
     record.frames.every((f, i, all) => list(f) && finite(f[0]) &&
-      (!i || f[0] > all[i - 1][0]) && count(f[1]) && list(f[2]) && f[2].every(car)) &&
+      (!i || f[0] > all[i - 1][0]) && count(f[1]) &&
+      (remote && record.stream === true ? (f[3] === null || finite(f[3])) && count(f[4])
+        : list(f[2]) && f[2].every(car))) &&
     [s.arrived, s.collisions, s.teleports].every(count) &&
     [s.mean_duration_s, s.mean_waiting_s].every(n => n === null || finite(n));
 }
 
-// Build the static road geometry once. SUMO y coordinates increase northward.
-function prepareMap() {
-  roadPath = new Path2D();
+// Keep a modest overscan around a close-up so vehicle tracking rarely has to
+// rebuild the visible paths. Canvas backing stores never grow with map zoom.
+function lineBounds(points) {
   let left = Infinity, right = -Infinity, bottom = Infinity, top = -Infinity;
-  for (const lane of data.lanes) {
-    lane.forEach(([x, y], i) => {
-      left = Math.min(left, x);
-      right = Math.max(right, x);
-      bottom = Math.min(bottom, y);
-      top = Math.max(top, y);
-      if (i === 0) roadPath.moveTo(x, -y);
-      else roadPath.lineTo(x, -y);
-    });
+  for (const [x, y] of points) {
+    left = Math.min(left, x);
+    right = Math.max(right, x);
+    bottom = Math.min(bottom, y);
+    top = Math.max(top, y);
+  }
+  return {left, right, bottom, top, points};
+}
+
+function pathFor(lines, area) {
+  const path = new Path2D();
+  for (const {left, right, bottom, top, points} of lines) {
+    if (area && (right < area.left || left > area.right || top < area.bottom || bottom > area.top)) continue;
+    path.moveTo(points[0][0], -points[0][1]);
+    for (let i = 1; i < points.length; i++) path.lineTo(points[i][0], -points[i][1]);
+  }
+  return path;
+}
+
+function visibleRoads() {
+  const dx = width / (2 * scale), dy = height / (2 * scale);
+  const [x, y] = focus;
+  if (detail && detail.left < x - dx && detail.right > x + dx &&
+      detail.bottom < y - dy && detail.top > y + dy) return detail;
+  detail = {left: x - dx - 100, right: x + dx + 100, bottom: y - dy - 100, top: y + dy + 100};
+  for (const [name, lines] of Object.entries(roadLines)) detail[name] = pathFor(lines, detail);
+  return detail;
+}
+
+// SUMO y coordinates increase northward. Only show the packaged road markings
+// on local files if the underlying geometry matches the shipped road network.
+function prepareMap() {
+  const network = networkOf(data);
+  const reference = bundled.get(network);
+  const sameMap = demos === bundled || (reference && JSON.stringify(reference.lanes) === JSON.stringify(data.lanes));
+  const markings = sameMap && window.AREBIC_MARKINGS?.[network];
+  const nodes = data.junctions ?? (sameMap && window.AREBIC_JUNCTIONS?.[network]);
+  junctions = Array.isArray(nodes) ? nodes.filter(n => n && Number.isFinite(n.x) && Number.isFinite(n.y)
+    && (Number.isInteger(n.id) || typeof n.id === "string")).sort((a, b) => Number(a.id) - Number(b.id)) : [];
+  const menu = el("junction");
+  menu.replaceChildren(new Option("신호 교차로 " + junctions.length + "곳", ""));
+  junctions.forEach((node, i) => menu.add(new Option(node.id + "번 교차로", i)));
+  el("junctionControls").hidden = !junctions.length;
+  selectedJunction = junctions.find(n => n.id === selectedJunction?.id) ?? null;
+  if (selectedJunction) menu.value = String(junctions.indexOf(selectedJunction));
+  roadLines = {
+    lanes: data.lanes.map(lineBounds),
+    dividers: (markings?.dividers || []).map(lineBounds),
+    stops: (markings?.stops || []).map(lineBounds)
+  };
+  roadPath = pathFor(roadLines.lanes);
+  detail = null;
+  let left = Infinity, right = -Infinity, bottom = Infinity, top = -Infinity;
+  for (const lane of roadLines.lanes) {
+    left = Math.min(left, lane.left);
+    right = Math.max(right, lane.right);
+    bottom = Math.min(bottom, lane.bottom);
+    top = Math.max(top, lane.top);
   }
   bounds = {left, right, bottom, top, center: [(left + right) / 2, (bottom + top) / 2]};
+}
+
+function clearTracking() {
+  followed = null;
+  el("tracking").hidden = true;
+  el("vehicle").hidden = true;
+  cars.classList.remove("target");
+}
+
+function clearJunction() {
+  selectedJunction = null;
+  el("junction").value = "";
+}
+
+function zoomFor(metres) {
+  return Math.max(1, Math.min(maxZoom, Math.min(width, height) / (metres * fitScale)));
+}
+
+function goToJunction(node) {
+  clearTracking();
+  chooseEvent(-1);
+  selectedJunction = node;
+  el("junction").value = String(junctions.indexOf(node));
+  focus = [node.x, node.y];
+  zoom = zoomFor(width < 500 ? 80 : 110);
+  drawRoads();
+}
+
+function busyJunction() {
+  const vehicles = data.frames[frame][2];
+  if (!vehicles?.length || !junctions.length) return;
+  let best, peak = -1, minDistance = Infinity;
+  for (const node of junctions) {
+    let count = 0, nearest = Infinity;
+    for (const v of vehicles) {
+      const dx = v[1] - node.x, dy = v[2] - node.y;
+      const distance = dx * dx + dy * dy;
+      if (distance <= 75 * 75) count++;
+      nearest = Math.min(nearest, distance);
+    }
+    if (count > peak || (count === peak && nearest < minDistance)) {
+      best = node;
+      peak = count;
+      minDistance = nearest;
+    }
+  }
+  goToJunction(best);
+}
+
+// A shared link can open a specific signal or the busiest one at the initial
+// playback time. Apply it only once, after the first trajectory chunk arrives.
+function openInitialJunction() {
+  if (!initialJunction) return;
+  if (demos !== bundled || bundled.get(requestedDemo) !== data || !junctions.length) {
+    initialJunction = null;
+    return;
+  }
+  if (buffering) return;
+  const requested = initialJunction;
+  initialJunction = null;
+  if (requested === "busy") busyJunction();
+  else {
+    const node = junctions.find(n => String(n.id) === requested);
+    if (node) goToJunction(node);
+  }
 }
 
 function zoomAt(factor, x = 0, y = 0) {
@@ -68,6 +190,10 @@ function zoomAt(factor, x = 0, y = 0) {
   const delta = (1 - zoom / next) / scale;
   focus = [focus[0] + x * delta, focus[1] - y * delta];
   zoom = next;
+  if (zoom === 1 || x || y) {
+    clearTracking();
+    clearJunction();
+  }
   drawRoads();
 }
 
@@ -77,21 +203,21 @@ function spacing(pixels) {
   return unit * (metres / unit >= 5 ? 5 : metres / unit >= 2 ? 2 : 1);
 }
 
-function drawRoads() {
+function drawRoads(repaint = true) {
   if (!data) return;
   width = roads.clientWidth;
   height = roads.clientHeight;
   if (!width || !height) return;
   const single = networkOf(data) === "single";
   const {left, right, bottom, top} = bounds;
-  const fitScale = 0.91 * Math.min(width / Math.max(right - left, 1), height / Math.max(top - bottom, 1));
-  maxZoom = Math.max(1, Math.min(width, height) / (70 * fitScale));
+  fitScale = 0.91 * Math.min(width / Math.max(right - left, 1), height / Math.max(top - bottom, 1));
+  maxZoom = Math.max(1, Math.min(width, height) / (30 * fitScale));
   zoom = Math.min(maxZoom, zoom);
   scale = fitScale * zoom;
   if (zoom === 1) focus = [...bounds.center];
   focus[0] = Math.max(left, Math.min(right, focus[0]));
   focus[1] = Math.max(bottom, Math.min(top, focus[1]));
-  const dpi = window.devicePixelRatio || 1;
+  const dpi = Math.min(window.devicePixelRatio || 1, 3, 8192 / Math.max(width, height));
   for (const canvas of [roads, cars]) {
     if (canvas.width !== Math.round(width * dpi)) canvas.width = Math.round(width * dpi);
     if (canvas.height !== Math.round(height * dpi)) canvas.height = Math.round(height * dpi);
@@ -123,14 +249,34 @@ function drawRoads() {
   c.scale(scale, scale);
   c.translate(-focus[0], focus[1]);
   c.lineJoin = c.lineCap = "round";
+  const close = !single && scale > 0.75 ? visibleRoads() : null;
   const strokes = single ? [["#1c3946", 6], ["#778993", 1.7], ["#354b58", 0.35]]
     : scale < 0.3 ? [["#587785", 0.9]] : [["#8da4ac", 1.2], ["#3c5866", 0.1]];
   for (const [color, margin] of strokes) {
     c.lineWidth = (single ? laneWidth : 3.5) + margin / scale;
     c.strokeStyle = color;
-    c.stroke(roadPath);
+    c.stroke(close?.lanes || roadPath);
+  }
+  if (close) {
+    c.lineCap = "butt";
+    c.strokeStyle = "#a7bcc5";
+    c.lineWidth = Math.max(0.16, 0.9 / scale);
+    c.setLineDash([3, 4]);
+    c.stroke(close.dividers);
+    c.setLineDash([]);
+    c.strokeStyle = "#e1eff1";
+    c.lineWidth = Math.max(0.42, 1.3 / scale);
+    c.stroke(close.stops);
   }
   c.restore();
+  markers = [];
+  if (scale < 0.75) {
+    for (const node of junctions) {
+      const x = (node.x - focus[0]) * scale, y = (focus[1] - node.y) * scale;
+      if (Math.abs(x) < width / 2 + 8 && Math.abs(y) < height / 2 + 8) markers.push({x, y, node});
+    }
+  }
+  el("junctionKey").hidden = !markers.length;
   c.font = "11px ui-monospace, monospace";
   if (single) drawJunction(c, line);
   const x = 20 - width / 2, y = height / 2 - 20;
@@ -144,7 +290,7 @@ function drawRoads() {
   el("fit").disabled = el("out").disabled = zoom === 1;
   cars.classList.toggle("overview", zoom === 1);
   el("in").disabled = zoom === maxZoom;
-  drawCars();
+  if (repaint !== false) drawCars();
 }
 
 function drawJunction(c, line) {
@@ -180,66 +326,172 @@ function drawJunction(c, line) {
   c.restore();
 }
 
+// SUMO positions refer to the front bumper. Use shortest-turn headings and
+// never interpolate a discontinuous jump (for example, a SUMO teleport).
+function position(car, fraction) {
+  const [id, x, y, heading, speed] = car;
+  const next = nextCars.get(id);
+  if (!next || fraction === 0) return [x, y, heading * Math.PI / 180, speed];
+  const dx = next[1] - x, dy = next[2] - y;
+  const limit = 24 * (data.frames[frame + 1][0] - data.frames[frame][0]);
+  if (dx * dx + dy * dy > limit * limit) return [x, y, heading * Math.PI / 180, speed];
+  const turn = (next[3] - heading + 540) % 360 - 180;
+  return [x + dx * fraction, y + dy * fraction, (heading + turn * fraction) * Math.PI / 180,
+    speed + (next[4] - speed) * fraction];
+}
+
+function follow(id) {
+  clearJunction();
+  clearTracking();
+  followed = id;
+  zoom = Math.max(zoom, zoomFor(85));
+  drawRoads();
+}
+
+function drawCar(c, length, w, cv, grant, tracked) {
+  const box = (x, y, width, height, radius) => {
+    c.beginPath();
+    if (c.roundRect) c.roundRect(x, y, width, height, radius);
+    else c.rect(x, y, width, height);
+  };
+  if (tracked) {
+    c.strokeStyle = "#94c6ff";
+    c.lineWidth = 2;
+    box(-w / 2 - 6, -6, w + 12, length + 12, 5);
+    c.stroke();
+  }
+  if (grant && data.mode === "arebic") {
+    c.strokeStyle = "#ffcf66";
+    c.lineWidth = 1.8;
+    box(-w / 2 - 2, -2, w + 4, length + 4, 3);
+    c.stroke();
+  }
+  c.fillStyle = cv ? "#60f0d5" : "#e9edef";
+  box(-w / 2, 0, w, length, w * 0.26);
+  c.fill();
+  if (length < 9) return;
+  c.fillStyle = "#153947";
+  c.fillRect(-w * 0.4, length * 0.22, w * 0.8, length * 0.2);
+  c.fillRect(-w * 0.4, length * 0.73, w * 0.8, length * 0.12);
+  if (length < 18) return;
+  for (const side of [-0.4, 0.17]) {
+    c.fillStyle = "#fffde4";
+    c.fillRect(side * w, length * 0.03, 0.23 * w, 0.06 * length);
+    c.fillStyle = "#be473f";
+    c.fillRect(side * w, length * 0.92, 0.23 * w, 0.05 * length);
+  }
+}
+
 function drawCars() {
+  if (!data || !scale) return;
   const c = cars.getContext("2d");
   c.clearRect(-width / 2, -height / 2, width, height);
   const [time, , vehicles] = data.frames[frame];
-  const fraction = (clock - time) / ((data.frames[frame + 1]?.[0] ?? time) - time || 1);
-  const length = Math.max(6, 4.76 * scale), w = Math.max(3.4, 1.5 * scale);
   targets = [];
-  for (const car of vehicles) {
-    const [id, x, y, heading, speed, cv, grant] = car;
-    const next = nextCars.get(id) || car;
-    const px = (x - focus[0] + (next[1] - x) * fraction) * scale;
-    const py = (focus[1] - y - (next[2] - y) * fraction) * scale;
-    if (Math.abs(px) > width / 2 + length || Math.abs(py) > height / 2 + length) continue;
-    if (scale < 0.8 && networkOf(data) !== "single") {
-      c.beginPath();
-      c.arc(px, py, 3, 0, 2 * Math.PI);
-      c.fillStyle = cv ? "#60f0d5" : "#e9edef";
-      c.fill();
-      c.lineWidth = 1;
-      c.strokeStyle = "#112833";
-      c.stroke();
-      if (grant && data.mode === "arebic") {
-        c.beginPath();
-        c.arc(px, py, 5, 0, 2 * Math.PI);
-        c.strokeStyle = "#ffcf66";
-        c.lineWidth = 1.8;
-        c.stroke();
+  if (buffering || !vehicles) return;
+  const fraction = Math.max(0, Math.min(1,
+    (clock - time) / ((data.frames[frame + 1]?.[0] ?? time) - time || 1)));
+  const length = Math.max(6, 4.76 * scale), w = Math.max(3.4, 1.5 * scale);
+  if (followed !== null) {
+    const car = vehicles.find(v => v[0] === followed);
+    if (car) {
+      const [x, y, angle, speed] = position(car, fraction);
+      const centre = [x - Math.sin(angle) * 2.38, y - Math.cos(angle) * 2.38];
+      if (Math.hypot(centre[0] - focus[0], centre[1] - focus[1]) * scale > 0.3) {
+        focus = centre;
+        drawRoads(false);
       }
-      targets.push([px, py, id, speed, grant]);
+      el("tracking").hidden = false;
+      el("trackedId").textContent = (car[5] ? "CV " : "일반 ") + car[0] + " 추적 중";
+      el("trackedSpeed").textContent = (speed * 3.6).toFixed(1) + " km/h" +
+        (car[6] && data.mode === "arebic" ? " · 진입 허가" : "");
+    } else clearTracking();
+  }
+  const overview = scale < 0.75 && networkOf(data) !== "single";
+  const padding = 22 * (data.replay_step ?? data.step) + 8;
+  const dx = width / (2 * scale) + padding, dy = height / (2 * scale) + padding;
+  for (const car of vehicles) {
+    if (Math.abs(car[1] - focus[0]) > dx || Math.abs(car[2] - focus[1]) > dy) continue;
+    const [x, y, angle, speed] = position(car, fraction);
+    const px = (x - focus[0]) * scale, py = (focus[1] - y) * scale;
+    if (Math.abs(px) > width / 2 + length || Math.abs(py) > height / 2 + length) continue;
+    const id = car[0], cv = car[5], grant = car[6];
+    if (overview) {
+      c.fillStyle = cv ? "#60f0d5" : "#e9edef";
+      const size = scale < 0.08 ? 2.5 : 4;
+      c.fillRect(px - size / 2, py - size / 2, size, size);
+      if (grant && data.mode === "arebic") {
+        c.strokeStyle = "#ffcf66";
+        c.lineWidth = 1;
+        c.strokeRect(px - size, py - size, 2 * size, 2 * size);
+      }
+      targets.push([px, py, id, speed, grant, cv, 0, size, size]);
       continue;
     }
-    const turn = (next[3] - heading + 540) % 360 - 180;
-    const angle = (heading + turn * fraction) * Math.PI / 180;
     c.save();
-    c.translate(px, py); // The SUMO position is at the front bumper.
+    c.translate(px, py);
     c.rotate(angle);
-    if (grant && data.mode === "arebic") {
-      c.strokeStyle = "#ffcf66";
-      c.lineWidth = 1.8;
-      c.strokeRect(-w / 2 - 2, -2, w + 4, length + 4);
-    }
-    c.fillStyle = cv ? "#60f0d5" : "#e9edef";
-    c.fillRect(-w / 2, 0, w, length);
-    c.fillStyle = "#153947";
-    c.fillRect(-w * 0.4, length * 0.22, w * 0.8, length * 0.21);
-    c.fillRect(-w * 0.4, length * 0.74, w * 0.8, length * 0.12);
+    drawCar(c, length, w, cv, grant, id === followed);
     c.restore();
-    targets.push([px - Math.sin(angle) * length / 2, py + Math.cos(angle) * length / 2, id, speed, grant]);
+    targets.push([px - Math.sin(angle) * length / 2, py + Math.cos(angle) * length / 2,
+      id, speed, grant, cv, angle, w, length]);
+  }
+  c.font = "bold 11px ui-monospace, monospace";
+  c.textAlign = "center";
+  for (const {x, y, node} of markers) {
+    const labels = scale >= 0.25;
+    c.beginPath();
+    c.arc(x, y, labels ? 13 : 4.5, 0, Math.PI * 2);
+    c.fillStyle = labels ? "#0a2d45df" : "#0a2d4550";
+    c.fill();
+    c.strokeStyle = "#94c6ff";
+    c.lineWidth = 1.5;
+    c.stroke();
+    if (labels) {
+      c.fillStyle = "#e8f4ff";
+      c.fillText(node.id, x, y + 4);
+    }
   }
   drawConflicts(c);
+  const hit = data.incidents?.[Number(el("incident").value)];
+  if (streamed() && hit && clock >= hit.time - 3 && clock <= hit.time + 2) {
+    c.save();
+    const x = (hit.x - focus[0]) * scale, y = (focus[1] - hit.y) * scale;
+    c.beginPath();
+    c.arc(x, y, Math.max(17, 4 * scale), 0, 2 * Math.PI);
+    c.strokeStyle = "#ff6159";
+    c.lineWidth = 3;
+    c.stroke();
+    c.font = "bold 13px system-ui";
+    c.textAlign = "center";
+    const label = hit.first + " ↔ " + hit.second + " · " + hit.time + "초";
+    const w = c.measureText(label).width + 18;
+    c.fillStyle = "#481d22";
+    c.fillRect(x - w / 2, y - 30 - Math.max(17, 4 * scale), w, 24);
+    c.fillStyle = "white";
+    c.fillText(label, x, y - 13 - Math.max(17, 4 * scale));
+    c.restore();
+  }
 }
 
 function drawConflicts(c) {
   c.save();
-  for (let i = 0; i < conflicts.length; i++) {
+  // Long runs have thousands of events. Find just the recent 1.5 s window.
+  let lo = 0, hi = conflicts.length;
+  while (lo < hi) {
+    const mid = Math.floor((lo + hi) / 2);
+    if (conflicts[mid].time <= clock - 1.5) lo = mid + 1;
+    else hi = mid;
+  }
+  if (!playing && frame === eventFrame) {
+    lo = selectedEvent;
+    hi = selectedEvent + 1;
+  }
+  for (let i = lo; i < hi; i++) {
     const event = conflicts[i];
     const age = clock - event.time;
     const selected = !playing && i === selectedEvent && frame === eventFrame;
-    if (!playing && frame === eventFrame && !selected) continue;
-    if (!selected && (age < 0 || age >= 1.5)) continue;
+    if (!selected && age < 0) break;
     const x = (event.x - focus[0]) * scale, y = (focus[1] - event.y) * scale;
     const progress = selected ? 0 : age / 1.5;
     c.globalAlpha = 1 - progress;
@@ -256,44 +508,75 @@ function drawConflicts(c) {
 }
 
 function showConflicts() {
+  const incident = el("incident");
+  const hits = streamed() ? data.incidents || [] : [];
+  el("incidentControls").hidden = !hits.length;
+  incident.replaceChildren(new Option("SUMO 충돌 직전 보기 · " + hits.length + "건", "-1"));
+  hits.forEach((hit, i) => incident.add(new Option(
+    hit.time + "초 · " + hit.lane + " · " + hit.first + " ↔ " + hit.second, i)));
   const id = value => typeof value === "string" || Number.isSafeInteger(value);
   conflicts = Array.isArray(data.conflicts) ? data.conflicts.filter(e =>
     e && [e.time, e.x, e.y, e.ttc, e.pet].every(Number.isFinite) &&
     Math.abs(e.x) < 1e10 && Math.abs(e.y) < 1e10 &&
     e.time >= 0 && e.time <= data.frames[data.frames.length - 1][0] &&
     e.ttc >= 0 && e.pet >= 0 && typeof e.type === "string" && id(e.first) && id(e.second)
-  ) : [];
-  const menu = el("conflict");
-  menu.replaceChildren();
-  menu.add(new Option("상충 위치 보기 · " + conflicts.length + "건", "-1"));
-  const kinds = new Map([["rear end", "후미 상충"], ["lane change", "차로 변경"], ["crossing", "교차"]]);
-  conflicts.forEach((e, i) => {
-    const kind = kinds.get(e.type.toLowerCase()) || e.type;
-    const label = e.time + "초 · " + kind + " · TTC " + e.ttc + "초 · PET " + e.pet + "초";
-    menu.add(new Option(label, i));
-  });
+  ).sort((a, b) => a.time - b.time) : [];
+  const windows = el("eventWindow");
+  windows.replaceChildren();
+  windows.hidden = conflicts.length <= 300;
+  if (!windows.hidden) {
+    for (let i = 0; i < conflicts.length; i += 100) {
+      const last = Math.min(i + 99, conflicts.length - 1);
+      windows.add(new Option(conflicts[i].time + "–" + conflicts[last].time +
+        "초 · 상충 " + (i + 1) + "–" + (last + 1), i));
+    }
+  }
+  conflictOptions(0);
   el("eventControls").hidden = !conflicts.length;
   if (conflicts.length) el("safety").hidden = false;
   chooseEvent(-1);
 }
 
+function conflictOptions(start) {
+  const menu = el("conflict");
+  menu.replaceChildren();
+  menu.add(new Option("상충 위치 보기 · " + conflicts.length + "건", "-1"));
+  const kinds = new Map([["rear end", "후미 상충"], ["lane change", "차로 변경"], ["crossing", "교차"]]);
+  const end = el("eventWindow").hidden ? conflicts.length : Math.min(start + 100, conflicts.length);
+  for (let i = start; i < end; i++) {
+    const e = conflicts[i];
+    const kind = kinds.get(e.type.toLowerCase()) || e.type;
+    const label = e.time + "초 · " + kind + " · TTC " + e.ttc + "초 · PET " + e.pet + "초";
+    menu.add(new Option(label, i));
+  }
+}
+
 function chooseEvent(index) {
   if (!Number.isInteger(index) || index < -1 || index >= conflicts.length) return;
+  el("incident").value = "-1";
   selectedEvent = index;
   eventFrame = -1;
   const event = conflicts[index];
+  const windows = el("eventWindow");
+  const page = Math.floor(index / 100) * 100;
+  if (event && !windows.hidden && Number(windows.value) !== page) {
+    windows.value = String(page);
+    conflictOptions(page);
+  }
   el("conflict").value = String(index);
   el("previousEvent").disabled = index <= 0;
   el("nextEvent").disabled = index >= conflicts.length - 1;
   el("eventPair").textContent = event
     ? (index + 1) + " / " + conflicts.length + " · 차량 " + event.first + " ↔ " + event.second : "";
   if (!event) return;
+  clearTracking();
+  clearJunction();
   const i = data.frames.findIndex(f => f[0] >= event.time);
   const earlier = i > 0 && event.time - data.frames[i - 1][0] < data.frames[i][0] - event.time;
   eventFrame = earlier ? i - 1 : i;
   selectFrame(eventFrame);
   focus = [event.x, event.y];
-  zoom = Math.max(1, maxZoom * 70 / 110);
+  zoom = zoomFor(110);
   clock = data.frames[frame][0];
   drawRoads();
   setPlaying(false);
@@ -306,7 +589,7 @@ function graphX(time) {
 }
 
 function plot() {
-  speeds = data.frames.map(([, , vehicles]) => vehicles.length
+  speeds = streamed() ? data.frames.map(row => row[3]) : data.frames.map(([, , vehicles]) => vehicles.length
     ? vehicles.reduce((sum, v) => sum + v[4], 0) * 3.6 / vehicles.length : null);
   const peak = speeds.reduce((high, v) => Math.max(high, v), 1);
   let path = "", cmd = "M";
@@ -323,21 +606,72 @@ function plot() {
   el("elapsed").setAttribute("d", path);
 }
 
-function selectFrame(i) {
+// An imported JSON file may never opt into fetching remote assets.
+function streamed() {
+  return demos === bundled && data.stream === true;
+}
+
+function presentFrame() {
+  const vehicles = data.frames[frame][2], next = data.frames[frame + 1]?.[2];
+  nextCars = new Map();
+  if (next) for (const v of next) nextCars.set(v[0], v);
+  el("grants").textContent = data.mode === "fixed" ? "–" : vehicles.filter(v => v[6]).length;
+  el("busy").disabled = vehicles.length === 0;
+  el("buffer").hidden = true;
+  buffering = false;
+}
+
+function selectFrame(i, scrubbing = false) {
+  if (scrubTimer) clearTimeout(scrubTimer);
+  const generation = ++readGeneration;
   frame = i;
-  const [time, count, vehicles] = data.frames[i];
-  nextCars = new Map(data.frames[i + 1]?.[2].map(v => [v[0], v]) || []);
+  if (streamed()) window.AREBIC_STREAM?.hydrate?.(data, i);
+  const row = data.frames[i];
+  const [time, count, vehicles] = row;
   el("vehicle").hidden = true;
   timeline.value = i;
   timeline.setAttribute("aria-valuetext", time + "초");
   el("time").textContent = time;
-  el("active").textContent = vehicles.length;
-  el("grants").textContent = data.mode === "fixed" ? "–" : vehicles.filter(v => v[6]).length;
+  el("active").textContent = streamed() ? row[4] : vehicles.length;
   el("arrivals").textContent = count;
   el("speed").textContent = speeds[i]?.toFixed(1) ?? "–";
   const x = graphX(time);
   el("progress").setAttribute("width", x);
   for (const attr of ["x1", "x2"]) el("cursor").setAttribute(attr, x);
+  if (!streamed() || (vehicles && (i + 1 === data.frames.length || data.frames[i + 1][2]))) {
+    presentFrame();
+    return;
+  }
+  el("busy").disabled = true;
+  el("grants").textContent = "–";
+  el("buffer").hidden = false;
+  el("retry").hidden = true;
+  el("bufferText").textContent = time + "초 주행 기록을 불러오는 중…";
+  el("tracking").hidden = true;
+  buffering = true;
+  // Rapid scrubbing and policy changes may complete out of order.
+  const record = data;
+  // Keep the displayed time responsive while a slider drag crosses many
+  // chunks. Request just the final one after a brief pause in the gesture.
+  const loadFrame = () => Promise.resolve().then(() => {
+    if (generation === readGeneration) return window.AREBIC_STREAM.ensure(record, i);
+  }).then(() => {
+    if (generation !== readGeneration) return;
+    if (!Array.isArray(record.frames[i][2]) ||
+        (i + 1 < record.frames.length && !Array.isArray(record.frames[i + 1][2]))) {
+      throw new Error("Incomplete trajectory chunk");
+    }
+    presentFrame();
+    openInitialJunction();
+    setPlaying(playing && i < record.frames.length - 1);
+  }).catch(() => {
+    if (generation !== readGeneration) return;
+    setPlaying(false);
+    el("bufferText").textContent = "이 구간의 기록을 불러오지 못했습니다.";
+    el("retry").hidden = false;
+  });
+  if (scrubbing) scrubTimer = setTimeout(loadFrame, 85);
+  else loadFrame();
 }
 
 function tick(now) {
@@ -346,6 +680,10 @@ function tick(now) {
   let i = frame;
   while (i + 1 < data.frames.length && data.frames[i + 1][0] <= clock) i++;
   if (i !== frame) selectFrame(i);
+  if (buffering) {
+    drawCars();
+    return;
+  }
   if (i === data.frames.length - 1) setPlaying(false);
   else {
     drawCars();
@@ -364,7 +702,7 @@ function setPlaying(value) {
   el("icon").setAttribute("d", playing ? "M4 3h4v14H4ZM12 3h4v14h-4Z" : "M5 3v14l12-7Z");
   el("status").textContent = playing ? "재생 중" : "일시 정지";
   el("status").classList.toggle("playing", playing);
-  if (playing) {
+  if (playing && !buffering) {
     previousTick = performance.now();
     animation = requestAnimationFrame(tick);
   }
@@ -419,7 +757,8 @@ function showAnalysis(summary) {
     el("edges").textContent = number(region.edges);
     el("signalsCount").textContent = number(region.signals);
     el("volume").textContent = Number.isFinite(region.hourly_volume) ? number(region.hourly_volume) + "대" : "–";
-    el("demandScale").textContent = summary.scale ?? data.scale ?? "–";
+    const ratio = summary.scale ?? data.scale;
+    el("demandScale").textContent = Number.isFinite(ratio) ? Number((100 * ratio).toFixed(2)) + "%" : "–";
     el("regionalControl").textContent = regionalControlText();
     const commands = el("adviceTotals");
     commands.hidden = data.mode !== "arebic";
@@ -445,6 +784,7 @@ function showAnalysis(summary) {
     el("cycle").textContent = "주기 " + greens.reduce((total, g) => total + g + 5, 0) + "초";
   }
   el("geometryWarning").hidden = !summary.ssm_geometry_warning;
+  el("ssamOnly").hidden = !Number.isInteger(summary.ssam_conflicts) || Number.isInteger(summary.ssm_conflicts);
   el("safety").hidden = el("geometryWarning").hidden;
   for (const key of ["ssm", "ssam"]) {
     const row = el(key);
@@ -481,7 +821,7 @@ function regionalControlText() {
       ? timing[1] === "uniform" ? "모든 진입 차로에 녹색 " + timing[2] + "초를 배정합니다."
         : "진입 차로별 녹색은 평균 " + timing[2] + "초로, 최소 5초를 확보하고 나머지를 수요에 따라 배분합니다."
       : plan === "fixed" ? "기준안인 차로별 녹색 12초가 선택됐습니다." : "";
-    return "같은 수요로 시험한 신호안 중 충돌과 강제 이동이 없고 총 지체가 가장 짧은 계획을 선택했습니다. " +
+    return "같은 수요로 시험한 신호안 중 충돌과 강제 이동을 고려해 총 지체가 짧은 계획을 선택했습니다. " +
       setting + " 각 녹색 뒤에는 황색 3초와 전적색 3초가 이어집니다.";
   }
   return "신호 교차로에서는 진입 차로별로 녹색 12초, 황색 3초, 전적색 3초를 차례로 배정합니다.";
@@ -500,7 +840,7 @@ function sameTrial(records) {
 }
 
 function validBundle(records) {
-  if (!Array.isArray(records) || records.length !== 3 || !records.every(valid) ||
+  if (!Array.isArray(records) || records.length !== 3 || !records.every(record => valid(record)) ||
       !sameTrial(records) || !["va", "district"].includes(records[0].network) ||
       !policyButtons.every(button => records.some(r => r.policy === button.dataset.policy))) return false;
   const [base] = records;
@@ -537,9 +877,18 @@ function showPolicies(local) {
   panel.hidden = false;
   el("mismatch").hidden = matched;
   el("policyResults").hidden = !matched;
+  const canPool = demos === bundled && matched && records.every(r =>
+    Number.isInteger(r.pooled?.requested) && r.pooled.requested === base.pooled.requested);
+  if (!canPool) pooled = false;
+  el("samples").hidden = !canPool;
+  el("poolNote").hidden = !pooled;
+  el("oneSeed").setAttribute("aria-pressed", !pooled);
+  el("allSeeds").setAttribute("aria-pressed", pooled);
+  const requested = pooled ? base.pooled.requested : source.requested;
   el("matchedDemand").textContent = matched
-    ? "수요 파일 일치 · 출발 요청 " + source.requested.toLocaleString("ko-KR") + "대 · " +
-      base.duration + "초 · 시드 " + base.seed + " · CV " + Number((base.penetration * 100).toFixed(2)) + "%"
+    ? (pooled ? "시드별 동일 수요 · 방식별 출발 요청 " : "수요 파일 일치 · 출발 요청 ") +
+      requested.toLocaleString("ko-KR") + "대 · " + base.duration + "초" +
+      (pooled ? " × 3회" : " · 시드 " + base.seed) + " · CV " + Number((base.penetration * 100).toFixed(2)) + "%"
     : "";
   policyButtons.forEach((button, index) => {
     const [key, record] = group[index];
@@ -547,10 +896,11 @@ function showPolicies(local) {
     button.onclick = () => { if (record !== data) load(key); };
   });
   if (!matched) return;
-  const rows = records.map(record => record.summary);
+  const rows = records.map(record => pooled ? record.pooled : record.summary);
   const perRequest = row => row.requested > 0 && Number.isFinite(row.total_delay_s)
     ? row.total_delay_s / row.requested : null;
-  metricTable("efficiency", records, [
+  const reported = ([, , key]) => typeof key === "function" || rows.some(row => Object.hasOwn(row, key));
+  metricTable("efficiency", records, rows, [
     ["총 지체", "대·초", "total_delay_s", 1, true],
     ["요청당 지체", "초", perRequest, 2],
     ["총 소요 시간", "대·초", "system_time_s", 1],
@@ -559,8 +909,8 @@ function showPolicies(local) {
     ["도착", "대", "arrived"],
     ["종료 시 운행 중", "대", "in_network"],
     ["미출발", "대", "not_departed"]
-  ]);
-  metricTable("risk", records, [
+  ].filter(reported));
+  metricTable("risk", records, rows, [
     ["SSAM 상충", "건/1,000대·km", "ssam_per_1000_vehicle_km", 2, true],
     ["SSAM 상충", "건", "ssam_conflicts"],
     ["SSAM 최소 TTC", "초", "ssam_min_ttc_s", 2],
@@ -569,11 +919,12 @@ function showPolicies(local) {
     ["SUMO SSM 상충", "건", "ssm_conflicts"],
     ["충돌", "건", "collisions"],
     ["강제 이동", "건", "teleports"]
-  ]);
+  ].filter(reported));
   el("policyWarning").hidden = !rows.some(row => row.ssm_geometry_warning);
+  el("policyIncidents").hidden = !rows.some(row => row.collisions || row.teleports);
 }
 
-function metricTable(id, records, metrics) {
+function metricTable(id, records, rows, metrics) {
   const table = el(id);
   const heading = document.createElement("tr");
   for (const record of [null, ...records]) {
@@ -596,12 +947,12 @@ function metricTable(id, records, metrics) {
     suffix.textContent = " (" + unit + ")";
     name.append(suffix);
     row.append(name);
-    const values = records.map(({summary}) => typeof key === "function" ? key(summary) : summary[key]);
+    const values = rows.map(summary => typeof key === "function" ? key(summary) : summary[key]);
     const peak = Math.max(0, ...values.filter(Number.isFinite));
     values.forEach((value, i) => {
       const cell = document.createElement("td");
       if (records[i] === data) cell.className = "chosen";
-      const warn = typeof key === "string" && key.startsWith("ssm_") && records[i].summary.ssm_geometry_warning;
+      const warn = typeof key === "string" && key.startsWith("ssm_") && rows[i].ssm_geometry_warning;
       cell.textContent = Number.isFinite(value)
         ? value.toLocaleString("ko-KR", {maximumFractionDigits: digits}) + (warn ? "*" : "") : "–";
       if (primary) {
@@ -641,7 +992,9 @@ function showChoices(key) {
     " · CV " + Number((data.penetration * 100).toFixed(2)) + "% · " : "";
   const replayStep = data.replay_step ?? data.step;
   const simulation = replayStep === data.step ? "" : "계산 " + data.step + "초 · ";
-  el("settings").textContent = prefix + simulation + "기록 " + replayStep + "초 · 시드 " + data.seed;
+  const demand = network !== "single" && Number.isFinite(data.scale)
+    ? "수요 " + Number((100 * data.scale).toFixed(2)) + "% · " + (data.duration === 3600 ? "1시간 · " : "") : "";
+  el("settings").textContent = prefix + demand + simulation + "기록 " + replayStep + "초 · 시드 " + data.seed;
 }
 
 function fileError(message) {
@@ -674,7 +1027,7 @@ function openRecord(file, name) {
 
 function load(key) {
   const record = demos.get(key);
-  if (!valid(record)) {
+  if (!valid(record, demos === bundled)) {
     fileError("주행 기록을 읽을 수 없습니다. 다른 기록을 선택하세요.");
     return;
   }
@@ -725,6 +1078,8 @@ function load(key) {
     index = data.frames.findIndex(f => f[0] >= time);
     if (index < 0) index = data.frames.length - 1;
   }
+  clearTracking();
+  if (!compare) clearJunction();
   prepareMap();
   if (!compare) {
     focus = [...data.center];
@@ -733,12 +1088,46 @@ function load(key) {
   selectFrame(index);
   clock = data.frames[frame][0];
   drawRoads();
+  openInitialJunction();
   setPlaying(resume);
 }
 
-el("toggle").onclick = () => setPlaying(!playing);
+el("retry").onclick = () => { selectFrame(frame); setPlaying(false); };
+el("oneSeed").onclick = () => { pooled = false; showPolicies(false); };
+el("allSeeds").onclick = () => { pooled = true; showPolicies(false); };
+el("toggle").onclick = () => {
+  if (buffering && !el("retry").hidden) selectFrame(frame);
+  setPlaying(!playing);
+};
+el("junction").onchange = event => {
+  const value = event.target.value;
+  if (value === "") zoomAt(0);
+  else goToJunction(junctions[Number(value)]);
+};
+el("busy").onclick = busyJunction;
+el("incident").onchange = event => {
+  const i = Number(event.target.value);
+  const hit = data.incidents?.[i];
+  if (!hit || !streamed()) { drawCars(); return; }
+  chooseEvent(-1);
+  el("incident").value = String(i);
+  clearTracking();
+  clearJunction();
+  selectFrame(data.frames.findIndex(f => f[0] >= hit.time - 3));
+  focus = [hit.x, hit.y];
+  zoom = zoomFor(65);
+  setPlaying(false);
+  drawRoads();
+  cars.scrollIntoView({block: "center"});
+};
+el("unfollow").onclick = () => { clearTracking(); drawCars(); };
+el("eventWindow").onchange = event => {
+  const start = Number(event.target.value);
+  conflictOptions(start);
+  chooseEvent(start);
+};
 el("rewind").onclick = () => { chooseEvent(-1); selectFrame(0); setPlaying(false); };
-timeline.oninput = () => { chooseEvent(-1); selectFrame(Number(timeline.value)); setPlaying(false); };
+timeline.oninput = () => { chooseEvent(-1); selectFrame(Number(timeline.value), true); setPlaying(false); };
 el("conflict").onchange = event => {
   chooseEvent(Number(event.target.value));
   drawCars();
@@ -776,6 +1165,8 @@ el("file").onchange = async event => {
 };
 function pan(dx, dy) {
   if (!data || zoom === 1) return;
+  clearTracking();
+  clearJunction();
   focus[0] -= dx / scale;
   focus[1] += dy / scale;
   if (!redraw) redraw = requestAnimationFrame(() => {
@@ -785,9 +1176,9 @@ function pan(dx, dy) {
 }
 
 cars.addEventListener("wheel", event => {
-  if (!data || event.ctrlKey) return;
+  if (!data) return;
   const delta = event.deltaY * (event.deltaMode === 0 ? 1 : 16);
-  const factor = Math.exp(-Math.max(-300, Math.min(300, delta)) * 0.004);
+  const factor = Math.exp(-Math.max(-300, Math.min(300, delta)) * (event.ctrlKey ? 0.02 : 0.004));
   if ((factor < 1 && zoom === 1) || (factor > 1 && zoom === maxZoom)) return;
   event.preventDefault();
   zoomAt(factor, event.offsetX - width / 2, event.offsetY - height / 2);
@@ -803,39 +1194,115 @@ cars.onkeydown = event => {
   event.preventDefault();
 };
 
-cars.onpointerdown = event => {
-  if (!event.isPrimary || event.button !== 0) return;
-  cars.setPointerCapture(event.pointerId);
-  drag = event;
-  inspectCar(event);
-};
-cars.onpointermove = event => {
-  if (!event.isPrimary) return;
-  if (drag) {
-    pan(event.clientX - drag.clientX, event.clientY - drag.clientY);
-    drag = event;
-  } else inspectCar(event);
-};
-cars.onlostpointercapture = () => { drag = null; };
+function mapPoint(event) {
+  const rect = cars.getBoundingClientRect();
+  return {x: event.clientX - rect.left - width / 2, y: event.clientY - rect.top - height / 2};
+}
 
-function inspectCar(event) {
-  const x = event.offsetX - width / 2, y = event.offsetY - height / 2;
-  let distance = Math.max(12, 2.6 * scale);
-  const label = el("vehicle");
-  label.hidden = true;
-  for (const [px, py, id, speed, grant] of targets) {
-    const d = Math.hypot(x - px, y - py);
-    if (d < distance) {
-      label.textContent = id + " · " + (speed * 3.6).toFixed(1) + " km/h" +
-        (grant && data.mode === "arebic" ? " · 진입 허가" : "");
-      label.hidden = false;
-      distance = d;
+function hitTest({x, y}, touch) {
+  let nearest = touch ? 18 : scale >= 0.25 ? 13 : 8;
+  let node;
+  for (const marker of markers) {
+    const distance = Math.hypot(x - marker.x, y - marker.y);
+    if (distance < nearest) {
+      nearest = distance;
+      node = marker.node;
     }
   }
+  if (node) return {node};
+  // Orient the hit box with the car, so a nearby car in an adjacent lane
+  // doesn't steal taps near the front or rear bumper at high magnification.
+  nearest = touch ? 14 : 6;
+  let car;
+  for (const candidate of targets) {
+    const [px, py, , , , , angle, w, length] = candidate;
+    const dx = x - px, dy = y - py;
+    if (Math.abs(dx) + Math.abs(dy) > length + w + 2 * nearest) continue;
+    const cos = Math.cos(angle), sin = Math.sin(angle);
+    const across = Math.abs(dx * cos + dy * sin) - w / 2;
+    const along = Math.abs(dy * cos - dx * sin) - length / 2;
+    const distance = Math.max(across, along, 0);
+    if (distance < nearest) {
+      nearest = distance;
+      car = candidate;
+    }
+  }
+  return {car};
 }
-cars.onpointerleave = event => {
-  if (event.pointerType === "mouse") el("vehicle").hidden = true;
+
+function inspect(point) {
+  const {node, car} = hitTest(point, false);
+  const label = el("vehicle");
+  cars.classList.toggle("target", Boolean(node || car));
+  label.hidden = followed !== null || (!node && !car);
+  if (!label.hidden) {
+    label.textContent = node ? "교차로 " + node.id + " 확대"
+      : (car[5] ? "CV " : "일반 ") + car[2] + " · " + (car[3] * 3.6).toFixed(1) + " km/h" +
+        (car[4] && data.mode === "arebic" ? " · 진입 허가" : "") + " · 눌러서 추적";
+  }
+}
+
+cars.onpointerdown = event => {
+  if (event.button !== 0 || !data || !scale) return;
+  const point = mapPoint(event);
+  cars.setPointerCapture(event.pointerId);
+  pointers.set(event.pointerId, point);
+  drag = pointers.size === 1 ? {...point, ...hitTest(point, event.pointerType !== "mouse")} : null;
+  el("vehicle").hidden = true;
 };
+cars.onpointermove = event => {
+  const point = mapPoint(event);
+  const previous = pointers.get(event.pointerId);
+  if (!previous) {
+    if (!pointers.size && event.pointerType === "mouse") inspect(point);
+    return;
+  }
+  pointers.set(event.pointerId, point);
+  if (pointers.size === 2) {
+    const other = [...pointers.values()].find(p => p !== point);
+    const before = Math.hypot(previous.x - other.x, previous.y - other.y);
+    const after = Math.hypot(point.x - other.x, point.y - other.y);
+    if (before > 1 && after > 1) zoomAt(after / before, other.x, other.y);
+  } else if (pointers.size === 1) {
+    if (drag && Math.hypot(point.x - drag.x, point.y - drag.y) < 4) return;
+    const from = drag || previous;
+    drag = null;
+    pan(point.x - from.x, point.y - from.y);
+  }
+};
+cars.onpointerup = event => {
+  if (!pointers.delete(event.pointerId) || !drag) return;
+  const {node, car} = drag;
+  drag = null;
+  if (node) goToJunction(node);
+  else if (car && car[2] !== followed) follow(car[2]);
+  else {
+    clearTracking();
+    drawCars();
+  }
+};
+cars.onpointercancel = cars.onlostpointercapture = event => {
+  if (pointers.delete(event.pointerId)) drag = null;
+};
+cars.onpointerleave = () => {
+  el("vehicle").hidden = true;
+  cars.classList.remove("target");
+};
+document.addEventListener("keydown", event => {
+  if (data && [",", "."].includes(event.key) && !event.altKey && !event.metaKey && !event.ctrlKey &&
+      !event.target.closest("select, input:not([type=range]), textarea, [contenteditable]")) {
+    event.preventDefault();
+    const index = frame + (event.key === "." ? 1 : -1);
+    if (data.frames[index]) {
+      selectFrame(index);
+      setPlaying(false);
+    }
+  }
+  if (event.key === "Escape" && followed !== null) {
+    clearTracking();
+    drawCars();
+  }
+});
 document.onvisibilitychange = () => { if (document.hidden && playing) setPlaying(false); };
 new ResizeObserver(drawRoads).observe(roads);
 load(lastDemo);

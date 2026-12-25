@@ -70,6 +70,13 @@ class CliTests(unittest.TestCase):
             Path("runs/district-optimize"), workers=1, compare=False, replay=False)
         self.batch.assert_not_called()
 
+    def test_hourly_regional_ssam_without_online_ssm(self):
+        self.invoke("--network", "va", "--compare", "--duration", "3600",
+                    "--penetration", "0.5", "--ssam-only")
+        self.regions.assert_called_once_with(
+            Experiment(network="va", duration=3600, penetration=.5, ssam=True, ssam_only=True),
+            Path("runs/va-compare"), workers=1, compare=True, replay=False)
+
     def test_fixed_green_plan_and_optimization_workers(self):
         self.invoke("--greens", "20,7,16,17")
         self.single.assert_called_once_with(
@@ -121,6 +128,7 @@ class CliTests(unittest.TestCase):
 
     def test_reject_incompatible_commands_before_simulation(self):
         invalid = (
+            "--ssam-only", "--network va --ssam-only --ssam", "--network va --ssam-only --safety",
             "--network va --mode arebic --compare", "--network district --greens 18,6,18,16",
             "--network va --transyt x.tin", "--network va --optimize --cycles 60", "--compare",
             "--network district --compare --gui", "--network va --compare --replications 0", "--node 1",

@@ -111,7 +111,7 @@ def search(experiment, directory: Path, *, workers: int = 1) -> dict:
     if type(workers) is not int or workers < 1:
         raise ValueError("workers must be a positive integer")
     trials = [replace(experiment, mode="fixed", backend="cpu", regional_plan=plan,
-                      ssam=False, safety=False) for plan in PLANS]
+                      ssam=False, ssam_only=False, safety=False) for plan in PLANS]
     for trial in trials:
         trial.validate()
     directory = Path(directory).resolve()

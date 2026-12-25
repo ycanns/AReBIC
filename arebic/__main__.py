@@ -45,7 +45,10 @@ def _parser():
     device.add_argument("--gpu", dest="backend", action="store_const", const="metal",
                         help="use Apple Metal to schedule live reservations")
     parser.add_argument("--safety", action="store_true", help="record SUMO SSM encounters")
-    parser.add_argument("--ssam", action="store_true", help="also export TRJ and run USDOT SSAM")
+    analysis = parser.add_mutually_exclusive_group()
+    analysis.add_argument("--ssam", action="store_true", help="also export TRJ and run USDOT SSAM")
+    analysis.add_argument("--ssam-only", action="store_true",
+                          help="regional runs: analyze all trajectories with USDOT SSAM, omit SUMO SSM")
     parser.add_argument("--gui", action="store_true", help="show the live SUMO GUI")
     parser.add_argument("--replay", action="store_true", help="save browser replay.json")
     parser.add_argument("--output", type=Path, help="use a fresh directory per batch or search")
@@ -100,8 +103,9 @@ def _execute(args):
     experiment = Experiment(duration=args.duration, seed=args.seed, scale=args.scale,
                             penetration=args.penetration, mode=mode, step=args.step,
                             threads=args.threads, backend=args.backend, network=args.network,
-                            greens=greens, min_greens=minimum, ssam=args.ssam,
-                            safety=args.safety or args.ssam or args.optimize or args.compare)
+                            greens=greens, min_greens=minimum, ssam=args.ssam or args.ssam_only,
+                            ssam_only=args.ssam_only, safety=args.safety or args.ssam or
+                            ((args.optimize or args.compare) and not args.ssam_only))
     experiment.validate()
     name = mode if args.network == "single" else args.network
     if args.compare:

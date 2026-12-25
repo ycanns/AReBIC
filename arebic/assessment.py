@@ -24,10 +24,17 @@ def check_ssam() -> Path:
     return binary
 
 
-def ssam_options(directory: Path) -> list[str]:
+def ssam_options(directory: Path, *, compressed: bool = False) -> list[str]:
     """Request Cartesian front-bumper samples for every simulation step."""
-    return ["--fcd-output", str(directory.resolve() / "fcd.xml"),
-            "--fcd-output.acceleration", "true"]
+    name = "fcd.xml.gz" if compressed else "fcd.xml"
+    alternate = "fcd.xml" if compressed else "fcd.xml.gz"
+    if (directory / alternate).exists():
+        raise ValueError(f"Existing {alternate} would become stale. Choose a new --output.")
+    options = ["--fcd-output", str(directory.resolve() / name),
+               "--fcd-output.acceleration", "true"]
+    if compressed:
+        options.extend(["--fcd-output.attributes", "id,x,y,angle,speed,acceleration,lane"])
+    return options
 
 
 def _read_conflicts(path: Path) -> dict:
@@ -60,17 +67,22 @@ def _read_conflicts(path: Path) -> dict:
             "ssam_min_pet_s": min_pet, "ssam_by_type": dict(counts)}
 
 
-def summarize_ssam(directory: Path) -> dict:
-    """Export the closed FCD, run SSAM and retain the original CSV when present."""
+def summarize_ssam(directory: Path, *, retain_trajectory: bool = True) -> dict:
+    """Analyze closed SUMO FCD. Only the derived TRJ may be discarded after success."""
     directory = directory.resolve()
     binary = check_ssam()
     report = directory / "ssam.csv"
     log = directory / "ssam.log"
+    fcd = directory / "fcd.xml"
+    compressed = directory / "fcd.xml.gz"
+    if compressed.exists():
+        if fcd.exists():
+            raise ValueError("Ambiguous SSAM input. Both fcd.xml and fcd.xml.gz are present.")
+        fcd = compressed
+    trajectory = export_trj(fcd, directory / "network.net.xml", directory / "vehicles.trj")
     # This console never creates a CSV for an empty conflict list.
     report.unlink(missing_ok=True)
     log.unlink(missing_ok=True)
-    trajectory = export_trj(directory / "fcd.xml", directory / "network.net.xml",
-                            directory / "vehicles.trj")
     command = [str(binary), "trjfiles=vehicles.trj", "csvfile=ssam.csv",
                f"ttc={TTC_LIMIT_S}", "pet=5.0"]
     result = subprocess.run(command, cwd=directory, stdout=subprocess.PIPE,
@@ -87,6 +99,8 @@ def summarize_ssam(directory: Path) -> dict:
         metrics = _read_conflicts(report)
     else:
         raise RuntimeError(f"SSAM did not confirm its conflict output. See {log}")
+    if not retain_trajectory:
+        (directory / "vehicles.trj").unlink()
     return {**metrics, "ssam_trajectory": trajectory}
 
 

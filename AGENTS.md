@@ -15,6 +15,9 @@ sumo --version
 netconvert --version
 # SSAM 통합 검증과 웹 예제 생성에 필요
 python -m arebic.build_ssam
+# VA 한 시간 공개 실험용 libsumo와 선택적 FCD 변환 가속기
+python -m pip install libsumo==1.29.0
+python -m arebic.ssam
 ```
 
 - 전체 검증은 `python -m unittest discover -v`로 실행한다. 통합 테스트에는 로컬 TCP 소켓과 SUMO가 필요하다. TraCI 연결 실패와 모형 검증 실패를 구분한다.
@@ -49,7 +52,7 @@ python -m arebic.build_ssam
 ## 추가 확인
 
 - VA에서는 신호 교차로마다 실제 내부 차로에서 격자와 상충 관계를 구한다. 예약과 대기열은 교차로별로 관리하며 우선 통행 노드는 모든 방식에서 유지한다. 변환을 바꿀 때는 `MODEL.md`에 분할·접합 기준을 기록하고 `netconvert.log`, `sumo.log`, `network.json`과 실제 통행 경로를 확인한다.
-- VA 제어를 변경하면 README의 두 도로망에서 `--compare --ssam --replay`를 실행하고 세 방식의 수요 지문, 차량 수 보존, 진입 허가, 충돌·강제 이동을 확인한다. 시드 통합 결과는 총 지체를 총 요청 수로, 상충 건수를 총주행 거리로 나눈다.
+- VA 제어를 변경하면 양쪽 도로망에서 짧은 `--compare --ssam --replay`와 README의 한 시간 `--compare --ssam-only`를 실행하고 세 방식의 수요 지문, 차량 수 보존, 진입 허가, 충돌·강제 이동을 확인한다. 시드 통합 결과는 총 지체를 총 요청 수로, 상충 건수를 총주행 거리로 나눈다.
 - `--workers`와 `--threads`를 구분한다. Metal이 없으면 GPU 검증을 건너뛴 사실을 보고한다. 요청된 GPU 작업을 자동으로 CPU로 바꾸지 않는다.
 - McT7F9 예제 원문과 실행 파일, SSAM 압축 파일과 빌드 결과는 공개 트리에서 제외한다. SSAM의 빌드 입력 체크섬을 변경할 때 공식 저장소의 변경 내역과 파일 형식 호환성을 먼저 확인한다.
 - SSAM의 0건은 콘솔의 분석 완료와 0건 메시지를 모두 확인한다. SUMO가 일부 상충 지점을 계산하지 못했을 때 경고를 보존한다. 실험 비교 시 시드, 관측 시간, 스텝과 교통량을 표시하고 상충과 실제 충돌을 따로 다룬다.
@@ -57,7 +60,8 @@ python -m arebic.build_ssam
 ## 결과와 배포
 
 - `runs/`는 로컬 실험 폴더다. 서로 다른 실험은 별도 출력 경로를 쓴다. 원본 연구 폴더, .mat, .inp, DLL, 논문, 개인 경로, 가상환경, 원본 로그를 커밋하지 않는다.
-- 웹 예제는 루트에서 `python -m arebic.examples`로 재생성한다. 이 명령은 SSAM과 SUMO를 실행해 `docs/demo.js`와 `docs/comparison.js`를 갱신한다. 화면 코드나 스타일만 변경한 경우 `python -m arebic.examples --assets-only`로 HTML에 연결한 파일의 버전을 갱신한다. 재생성 후 `python -m unittest tests.test_examples -v`로 확인한다. 예제 수치를 손으로 편집하지 않는다.
-- 공개 CSV는 README의 `--compare --replications 3` 명령 두 개를 새 출력 폴더에서 실행해 갱신한다. 각 `comparison.csv`를 LF 줄바꿈으로 저장해 `docs/va-trials.csv`와 `docs/district-trials.csv`를 교체하고 README의 표를 `comparison.json`의 `pooled`와 대조한다.
+- 단일 교차로 5개 예제와 McT7F9 표는 `python -m arebic.examples`로 갱신한다. 화면 코드나 스타일만 변경한 경우 `python -m arebic.examples --assets-only`로 HTML의 6개 파일 버전을 갱신한다. 예제 수치를 손으로 편집하지 않는다.
+- VA 공개 데이터는 README의 libsumo 1.29.0 명령 두 개를 새 출력 폴더에서 실행한 뒤 `python -m arebic.hourly --root runs/hour`로 만든다. 수요 100%, CV 50%, 3,600초, 0.5초 간격, 시드 1~3, 두 도로망과 세 방식의 18개 결과를 확인한다. 각 시드마다 후보 6개를 같은 실행 환경에서 검증한다. SSAM 단독 분석에서 비워 둔 SSM 필드를 0으로 채우지 않는다.
+- `docs/hour.js`와 `docs/tracks/`에는 시드 1의 모든 차량 표본을 유지한다. 신호 교차로 수, 선택한 차량의 속도·허가, 분 경계 탐색, 시각과 확대 위치를 유지한 정책 전환, 충돌 직전 이동과 시드 합산 전환을 확인한다. 공개 CSV의 합계와 README를 대조한다. `python -m unittest tests.test_examples tests.test_hourly -v`, `node --check docs/stream.js`, `node tests/check_stream.js`로 색인과 360개 파일을 확인한다. Node 22 이상을 권장한다.
 - GitHub Pages는 `main`의 `/docs`에서 배포된다. 공개 링크는 `https://ycanns.github.io/AReBIC/`을 사용하고 내부 파일은 상대 경로와 오프라인 열기를 유지한다. `node --check docs/viewer.js` 후 브라우저에서 세 도로망과 11개 예제 전환, 재생·탐색, 확대, 상충 이동, McT7F9 비교표, 두 VA 비교 링크와 CSV, 로컬 JSON 열기를 확인한다. 사용자가 선택한 파일은 브라우저 밖으로 보내지 않는다.
 - 변경 파일과 `git diff --cached --check`를 검토한다. 실제 실행 결과와 추정치를 구분하고, VISSIM 수치 재현이나 실도로 안전을 근거 없이 주장하지 않는다.

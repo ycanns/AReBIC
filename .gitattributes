@@ -1,0 +1,4 @@
+docs/tracks/*.js binary linguist-generated=true
+docs/demo.js -diff linguist-generated=true
+docs/hour.js -diff linguist-generated=true
+docs/comparison.js -diff linguist-generated=true
