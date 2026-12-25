@@ -7,6 +7,7 @@ const roads = el("roads");
 const cars = el("cars");
 const networkButtons = document.querySelectorAll("[data-network]");
 const policyButtons = [...document.querySelectorAll("[data-policy]")];
+const originalButtons = policyButtons.filter(button => button.dataset.policy !== "improved");
 const networkOf = record => record.network || "single";
 const policyOf = record => record.policy ?? record.summary.policy ?? record.mode;
 const bundled = new Map(Object.entries(window.AREBIC_DEMOS || {}));
@@ -32,6 +33,7 @@ const pointers = new Map();
 let readGeneration = 0, buffering = false, pooled = false;
 let scrubTimer;
 let conflicts = [], selectedEvent = -1, eventFrame = -1;
+let pairRecords = [];
 
 function valid(record, remote = false) {
   const list = Array.isArray;
@@ -148,6 +150,7 @@ function prepareMap() {
 function showJunctionReport() {
   const panel = el("junctionReport");
   panel.hidden = true;
+  el("siteTools").hidden = true;
   priorReplay.select(selectedJunction?.priority ? selectedJunction.id : null);
   if (demos !== bundled || networkOf(data) === "single") return;
   const node = selectedJunction;
@@ -155,7 +158,7 @@ function showJunctionReport() {
   el("entryStats").hidden = Boolean(node?.priority);
   if (node?.priority) {
     el("junctionScope").textContent = node.id + "번 우선통행 교차로";
-    el("reportRun").textContent = "세 방식 공통 · 신호 없이 우선통행";
+    el("reportRun").textContent = "모든 방식 공통 · 신호 없이 우선통행";
     el("priorityNote").textContent = priorityChanges.get(node.id);
     panel.hidden = false;
     return;
@@ -187,7 +190,28 @@ function showJunctionReport() {
   const last = node && data.stops[node.id].last_entry_s;
   if (entries && Number.isFinite(last)) status.push("마지막 진입 " + last.toLocaleString("ko-KR") + "초");
   el("entryStatus").textContent = status.join(" · ");
+  if (node?.id === "67" && pairRecords.includes(data)) showSiteTools();
   panel.hidden = false;
+}
+
+function showSiteTools() {
+  const other = pairRecords.find(record => record !== data);
+  el("siteTools").hidden = false;
+  el("switchController").textContent = "같은 시각의 " + modeTitle(other) + " 보기";
+  el("switchController").onclick = () => load(networkOf(other) + "_" + policyOf(other));
+  // Use the exact SSAM selection. The replay rounds its coordinates to 1 cm.
+  const ids = window.AREBIC_PAIRED.indices?.[networkOf(data)]?.[policyOf(data)];
+  const menu = el("rearAt67");
+  menu.hidden = !Array.isArray(ids) || ids.some(i => conflicts[i]?.type !== "rear end");
+  if (menu.hidden) return;
+  menu.disabled = !ids.length;
+  const options = ids.map(i => {
+    const e = conflicts[i];
+    return new Option(e.time + "초 · TTC " + e.ttc + "초 · " + e.first + " ↔ " + e.second, i);
+  });
+  const title = "반경 100 m 추돌형 상충 · " + ids.length.toLocaleString("ko-KR") + "건";
+  menu.replaceChildren(new Option(title, "-1"), ...options);
+  menu.onchange = () => chooseEvent(Number(menu.value), selectedJunction);
 }
 
 function clearTracking() {
@@ -627,7 +651,7 @@ function conflictOptions(start) {
   const menu = el("conflict");
   menu.replaceChildren();
   menu.add(new Option("상충 위치 보기 · " + conflicts.length + "건", "-1"));
-  const kinds = new Map([["rear end", "후미 상충"], ["lane change", "차로 변경"], ["crossing", "교차"]]);
+  const kinds = new Map([["rear end", "추돌형 상충"], ["lane change", "차로 변경"], ["crossing", "교차"]]);
   const end = el("eventWindow").hidden ? conflicts.length : Math.min(start + 100, conflicts.length);
   for (let i = start; i < end; i++) {
     const e = conflicts[i];
@@ -637,7 +661,7 @@ function conflictOptions(start) {
   }
 }
 
-function chooseEvent(index) {
+function chooseEvent(index, site = null) {
   if (!Number.isInteger(index) || index < -1 || index >= conflicts.length) return;
   el("incident").value = "-1";
   selectedEvent = index;
@@ -650,19 +674,21 @@ function chooseEvent(index) {
     conflictOptions(page);
   }
   el("conflict").value = String(index);
+  if (!site) el("rearAt67").value = "-1";
   el("previousEvent").disabled = index <= 0;
   el("nextEvent").disabled = index >= conflicts.length - 1;
   el("eventPair").textContent = event
     ? (index + 1) + " / " + conflicts.length + " · 차량 " + event.first + " ↔ " + event.second : "";
   if (!event) return;
   clearTracking();
-  clearJunction();
+  if (!site) clearJunction();
   const i = data.frames.findIndex(f => f[0] >= event.time);
   const earlier = i > 0 && event.time - data.frames[i - 1][0] < data.frames[i][0] - event.time;
   eventFrame = earlier ? i - 1 : i;
   selectFrame(eventFrame);
-  focus = [event.x, event.y];
-  zoom = zoomFor(110);
+  // Keep the event and intersection visible together when using the site list.
+  focus = site ? [(site.x + event.x) / 2, (site.y + event.y) / 2] : [event.x, event.y];
+  zoom = zoomFor(site ? Math.max(110, 30 + Math.hypot(event.x - site.x, event.y - site.y)) : 110);
   clock = data.frames[frame][0];
   drawRoads();
   setPlaying(false);
@@ -850,6 +876,9 @@ function showAnalysis(summary) {
     commands.hidden = data.mode !== "arebic";
     commands.textContent = "누적 진입 허가 " + number(summary.grants) + "건 · CV 속도 명령 " +
       number(summary.speed_commands) + "건";
+    if (policyOf(data) === "improved" && Number.isInteger(summary.queue_messages)) {
+      commands.textContent += " · 인접 교차로 대기열 반영 " + number(summary.queue_messages) + "회";
+    }
   }
   const greens = summary.greens;
   const showGreens = networkOf(data) === "single" && data.mode === "fixed" &&
@@ -893,10 +922,17 @@ function choices(network) {
 
 function modeTitle(record) {
   if (policyOf(record) === "optimized") return "최적화 신호";
+  if (policyOf(record) === "improved") return "개선 AReBIC";
+  if (record.mode === "arebic" && demos === bundled && bundled.has(networkOf(record) + "_improved")) {
+    return "기존 AReBIC";
+  }
   return record.mode === "arebic" ? "AReBIC" : "고정 신호";
 }
 
 function regionalControlText() {
+  if (policyOf(data) === "improved") {
+    return "개선 AReBIC은 상충 구간의 점유 시간을 예약하고, 인접 교차로의 대기열을 고려해 진입 순서와 CV의 접근 속도를 조정합니다. 노란 테두리는 진입 허가를 받은 차량입니다.";
+  }
   if (data.mode === "arebic") {
     return "신호 교차로마다 AReBIC이 차량별 이동 경로의 상충을 확인해 진입을 허가하고 CV에 목표 속도를 보냅니다. 노란 테두리는 진입 허가를 받은 차량입니다.";
   }
@@ -928,7 +964,7 @@ function sameTrial(records) {
 function validBundle(records) {
   if (!Array.isArray(records) || records.length !== 3 || !records.every(record => valid(record)) ||
       !sameTrial(records) || !["va", "district"].includes(records[0].network) ||
-      !policyButtons.every(button => records.some(r => r.policy === button.dataset.policy))) return false;
+      !originalButtons.every(button => records.some(r => r.policy === button.dataset.policy))) return false;
   const [base] = records;
   const lanes = JSON.stringify(base.lanes);
   return records.every(record => {
@@ -951,10 +987,15 @@ function showPolicies(local) {
   const network = networkOf(data);
   const panel = el("policyComparison");
   panel.hidden = true;
+  pairRecords = [];
+  el("pairReview").hidden = true;
   for (const button of policyButtons) button.onclick = null;
   if (local || network === "single") return;
   const samples = choices(network).filter(([name]) => name !== "local");
-  const group = policyButtons.map(button =>
+  const hasImproved = demos === bundled && bundled.has(network + "_improved");
+  const buttons = hasImproved ? policyButtons : originalButtons;
+  for (const button of policyButtons) button.hidden = !buttons.includes(button);
+  const group = buttons.map(button =>
     samples.find(([, record]) => policyOf(record) === button.dataset.policy));
   if (group.some(entry => !entry)) return;
   const records = group.map(([, record]) => record);
@@ -976,13 +1017,15 @@ function showPolicies(local) {
       requested.toLocaleString("ko-KR") + "대 · " + base.duration + "초" +
       (pooled ? " × 3회" : " · 시드 " + base.seed) + " · CV " + Number((base.penetration * 100).toFixed(2)) + "%"
     : "";
-  policyButtons.forEach((button, index) => {
+  buttons.forEach((button, index) => {
     const [key, record] = group[index];
+    button.textContent = modeTitle(record);
     button.setAttribute("aria-pressed", record === data);
     button.onclick = () => { if (record !== data) load(key); };
   });
   if (!matched) return;
   const rows = records.map(record => pooled ? record.pooled : record.summary);
+  if (hasImproved) showPair(network, records, requested);
   const perRequest = row => row.requested > 0 && Number.isFinite(row.total_delay_s)
     ? row.total_delay_s / row.requested : null;
   const reported = ([, , key]) => typeof key === "function" || rows.some(row => Object.hasOwn(row, key));
@@ -1008,6 +1051,49 @@ function showPolicies(local) {
   ].filter(reported));
   el("policyWarning").hidden = !rows.some(row => row.ssm_geometry_warning);
   el("policyIncidents").hidden = !rows.some(row => row.collisions || row.teleports);
+}
+
+function showPair(network, records, requested) {
+  const paired = window.AREBIC_PAIRED;
+  if (!Array.isArray(paired?.rows) || paired.junction !== "67" || paired.radius_m !== 100) return;
+  const controllers = records.filter(record => record.mode === "arebic");
+  const seed = pooled ? "pooled" : data.seed;
+  const rows = controllers.map(record => paired.rows.find(row =>
+    row.network === network && row.seed === seed && row.policy === policyOf(record)));
+  if (controllers.length !== 2 || rows.some((row, i) => {
+    const reference = pooled ? controllers[i].pooled : controllers[i].summary;
+    return !row || row.requested !== requested || row.arrived !== reference.arrived ||
+      row.ssam_conflicts !== reference.ssam_conflicts || row.collisions !== reference.collisions ||
+      (!pooled && (row.demand_sha256 !== reference.demand_sha256 ||
+        row.j67_entries !== controllers[i].stops?.["67"]?.entries));
+  })) return;
+  pairRecords = controllers;
+  el("pairReview").hidden = false;
+  el("pairTitle").textContent = "기존 AReBIC과 개선 AReBIC 비교 · " + (pooled ? "시드 1~3 합산" : "시드 " + seed);
+  el("pairScope").textContent = network === "va" ? "VA 전체망" : "VA 부분망";
+  metricTable("pairedSite", controllers, rows, [
+    ["진입 전 정지율", "%", "j67_stop_pct", 1, true],
+    ["추돌형 상충", "건/1,000회 진입", "j67_rear_end_per_1000_entries", 2, true],
+    ["반경 100 m 추돌형", "건", "j67_rear_end"],
+    ["반경 50 m 추돌형", "건", "j67_rear_end_50m"],
+    ["반경 30 m 추돌형", "건", "j67_rear_end_30m"],
+    ["추돌형 중 급감속", "건", "j67_rear_end_hard_braking"],
+    ["추돌형 중 TTC 0.5초 미만", "건", "j67_rear_end_short_ttc"],
+    ["진입", "건", "j67_entries"],
+    ["정지 후 진입", "건", "j67_stopped"],
+    ["종료 시 미진입", "건", "j67_pending"]
+  ]);
+  metricTable("pairedNetwork", controllers, rows, [
+    ["진입 전 정지율", "%", "stop_pct", 1, true],
+    ["추돌형 상충", "건/1,000대·km", "rear_end_per_1000_vehicle_km", 2, true],
+    ["추돌형 상충", "건", "rear_end"],
+    ["교차형 상충", "건", "crossing"],
+    ["299번 반경 30 m 교차형", "건", "j299_crossing"],
+    ["차로 변경형 상충", "건", "lane_change"],
+    ["요청당 지체", "초", "delay_per_request_s", 2],
+    ["도착", "대", "arrived"],
+    ["충돌", "건", "collisions"]
+  ]);
 }
 
 function metricTable(id, records, rows, metrics) {
@@ -1044,10 +1130,11 @@ function metricTable(id, records, rows, metrics) {
       if (primary) {
         const delta = document.createElement("small");
         delta.textContent = i === 0 ? "기준" : "–";
-        if (i && Number.isFinite(value) && Number.isFinite(values[0]) && values[0] > 0) {
-          const change = (value / values[0] - 1) * 100;
+        const points = unit === "%";
+        if (i && Number.isFinite(value) && Number.isFinite(values[0]) && (points || values[0] > 0)) {
+          const change = points ? value - values[0] : (value / values[0] - 1) * 100;
           delta.textContent = change.toLocaleString("ko-KR",
-            {signDisplay: "exceptZero", maximumFractionDigits: 1}) + "%";
+            {signDisplay: "exceptZero", maximumFractionDigits: 1}) + (points ? "%p" : "%");
         }
         cell.append(delta);
         if (peak && Number.isFinite(value)) cell.style.setProperty("--bar", (100 * value / peak) + "%");
@@ -1101,7 +1188,7 @@ function openRecord(file, name) {
   // Keep local data in a separate collection, even for the same VA network.
   // Nothing from the file is placed in the URL, storage, or bundled examples.
   filename = name;
-  demos = comparison ? new Map(policyButtons.map(button => {
+  demos = comparison ? new Map(originalButtons.map(button => {
     const key = button.dataset.policy;
     return [key, file.records.find(record => record.policy === key)];
   })) : new Map([["local", file]]);
@@ -1133,7 +1220,7 @@ function load(key) {
   showConflicts();
   el("grantKey").hidden = fixed;
   if (networkOf(data) !== "single") {
-    el("method").textContent = "세 방식은 신호 교차로의 제어 방법만 바꿉니다. 신호가 없는 교차로는 모두 같은 우선 통행 규칙을 따릅니다.";
+    el("method").textContent = "방식별로 신호 교차로의 제어 방법만 바꿉니다. 신호가 없는 교차로는 모두 같은 우선 통행 규칙을 따릅니다.";
     if (data.replay_step > data.step) {
       el("method").textContent += " 이 예제는 " + data.step + "초마다 시뮬레이션과 안전 분석에 필요한 정보를 수집하고, 웹에서는 " + data.replay_step + "초 간격으로 기록을 재생합니다.";
     }
@@ -1192,6 +1279,13 @@ el("junction").onchange = event => {
   else zoomAt(0);
 };
 el("busy").onclick = busyJunction;
+el("zoom67").onclick = () => {
+  const site = signals.find(node => node.id === "67");
+  if (site) {
+    goToJunction(site);
+    cars.scrollIntoView({block: "center"});
+  }
+};
 el("incident").onchange = event => {
   const i = Number(event.target.value);
   const hit = data.incidents?.[i];

@@ -67,6 +67,9 @@ canvas { position: absolute; width: 100%; height: 100%; inset: 0 }
 #stopRate { font-size: 15px; color: var(--teal) }
 #entryStats details { margin-top: 6px; border: 0; padding: 0 }
 #entryStats summary { width: fit-content }
+#siteTools { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px }
+#siteTools button, #zoom67 { background: #e0f1ec; padding: 7px 12px; border-radius: 7px; color: var(--teal); font-size: 13px; font-weight: 650 }
+#rearAt67 { max-width: 100%; font-size: 13px; color: #173b44; background: white; border: 1px solid #cbd9d9 }
 #priorClip { margin-top: 9px; padding-top: 0; border: 0 }
 .dashboard:has(#priorClip[open]) aside { align-self: start }
 #priorClip summary { width: fit-content }
@@ -132,8 +135,8 @@ dd { font-weight: 650; font-size: 15px }
 .policyHeading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px }
 #policyComparison p { color: var(--muted); margin-top: 10px; font-size: 13px; line-height: 1.6; word-break: keep-all }
 #policyComparison #matchedDemand { margin-top: 4px; color: var(--teal); font-weight: 600 }
-#downloads { display: flex; flex-wrap: wrap; gap: 8px 16px }
-#downloads a { font-weight: 650; color: var(--teal); text-decoration: underline; text-underline-offset: 3px }
+#downloads, .pairDownloads { display: flex; flex-wrap: wrap; gap: 8px 16px; font-size: 13px }
+#downloads a, .pairDownloads a { font-weight: 650; color: var(--teal); text-decoration: underline; text-underline-offset: 3px }
 .resultTools { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; font-size: 13px; margin-top: 14px }
 #samples { display: flex; border-radius: 8px; border: 1px solid #becfcd; overflow: hidden }
 #samples button { font-size: 13px; font-weight: 650; color: var(--muted); padding: 8px 12px; outline-offset: -3px }
@@ -156,6 +159,15 @@ dd { font-weight: 650; font-size: 15px }
 .policyTables .chosen { color: #075e53; background-color: #eff9f6; font-weight: 700 }
 .policyTables th.chosen { border-top: 2px solid #0c867b }
 .policyTables .incident { color: #ae3717; font-weight: 700 }
+#pairReview { margin-block: 18px; padding: 16px; border: 1px solid #cfdfdc; border-radius: 12px; background: #f8fbfa }
+#pairReview .policyTables { margin-top: 0; border-top: 0 }
+#pairReview .policyTables caption { font-size: 15px; color: var(--teal); margin-bottom: 4px }
+#pairReview .policyTables th:first-child { width: 40% }
+#pairReview .policyTables .chosen { background-color: #e3f5f0 }
+.pairDownloads { margin-top: 12px }
+#policyResults > .policyTables td, #policyResults > .policyTables th { padding-inline: 4px }
+#policyResults > .policyTables th:first-child { width: 30% }
+#policyResults > .policyTables .primaryMetric td { font-size: clamp(13px, 1.1vw, 15px); letter-spacing: -.2px }
 .primaryMetric td { font-size: 16px; font-weight: 680; padding-block: 12px; background-image: linear-gradient(to right, #b3c9c9 var(--bar, 0%), #edf1f1 0); background-size: 100% 4px; background-position: bottom; background-repeat: no-repeat }
 .primaryMetric td.chosen { background-image: linear-gradient(to right, #0c867b var(--bar, 0%), #dcefeb 0) }
 #adviceTotals { color: var(--teal); font-weight: 650 }
@@ -205,7 +217,7 @@ details p { margin-top: 10px }
 #comparison .winner { background: #d9f6ec; color: #075e53; font-weight: 700 }
 pre { overflow-x: auto; color: #dafffa; background: #10333f; padding: 14px; border-radius: 9px }
 @media (min-width: 946px) and (max-width: 1110px) {
-  .policyTables td, .policyTables th { padding-inline: 4px }
+  #policyResults > .policyTables { grid-template-columns: minmax(0, 1fr); gap: 6px }
   .policyTables .primaryMetric td { font-size: 14px }
   #junctionControls span { display: none }
 }
@@ -252,8 +264,15 @@ pre { overflow-x: auto; color: #dafffa; background: #10333f; padding: 14px; bord
   .analysis section { margin-top: 12px }
   #comparison { margin-top: 12px; padding-inline: 14px }
   #policyComparison { margin-top: 12px; padding: 16px 13px }
-  .policies { width: 100% }
-  .policies button { flex: 1; padding: 8px 0; font-size: 13px }
+  .policies { width: 100%; flex-wrap: wrap }
+  .policies button { flex: 1 1 90px; padding: 8px 0; font-size: 13px }
+  #pairReview { margin-inline: -5px; padding: 10px }
+  #pairTitle { font-size: 15px }
+  #siteTools button, #rearAt67 { width: 100%; text-overflow: ellipsis }
+  #policyResults > .policyTables > div { overflow-x: auto }
+  #policyResults > .policyTables table { min-width: 425px }
+  #policyResults > .policyTables .primaryMetric td { padding-inline: 2px; font-size: clamp(11px, 2.3vw, 13px) }
+  #policyResults > .policyTables th:first-child { position: sticky; left: 0; background: white }
   .policyTables th, .policyTables td, .policyTables th:first-child { padding: 7px 2px; font-size: clamp(11px, 3vw, 14px); letter-spacing: -.35px }
   .policyTables small { font-size: 11px }
   .policyTables th small { display: block; margin-left: 0 }
@@ -266,6 +285,11 @@ pre { overflow-x: auto; color: #dafffa; background: #10333f; padding: 14px; bord
   table, thead th, .phases dt, .regional dt { font-size: clamp(11px, 3.2vw, 13px) }
   .phases dd, .regional dd { font-size: 15px }
   .speed { margin-top: 10px }
+}
+@media (max-width: 460px) {
+  .policies:has([data-policy=improved]:not([hidden])) { display: grid; grid-template-columns: 1fr 1fr }
+  #pairReview .policyTables th:first-child { width: 37% }
+  #pairReview .policyTables .primaryMetric td { font-size: 13px }
 }
 @media (max-width: 355px) {
   #open svg { display: none }

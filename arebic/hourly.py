@@ -212,6 +212,18 @@ def record(directory, packed):
                 replay_step=summary["step"])
 
 
+def manifest(docs, name, global_name):
+    script = (docs / name).read_text(encoding="utf8")
+    prefix = f"window.{global_name}="
+    if not script.startswith(prefix) or not script.endswith(";\n"):
+        raise ValueError(f"Invalid replay manifest {name}")
+    return json.loads(script[len(prefix):-2])
+
+
+def track_names(data):
+    return {f"{key}.js" for record in data["records"].values() for key in record["chunks"]}
+
+
 def publish(root: Path, docs: Path):
     """Build the two-map release from the paired runs documented in README."""
     data = dict(maps={}, records={})
@@ -276,6 +288,10 @@ def publish(root: Path, docs: Path):
         tracks.mkdir(exist_ok=True, parents=True)
         old = {p for p in tracks.glob("*.js") if len(p.stem) == 20 and
                all(c in "0123456789abcdef" for c in p.stem)}
+        if (docs / "improved.js").exists():
+            other = manifest(docs, "improved.js", "AREBIC_IMPROVED")
+            keep = track_names(other)
+            old = {p for p in old if p.name not in keep}
         for p in (stage / "tracks").iterdir():
             target = tracks / p.name
             shutil.move(str(p), str(target))

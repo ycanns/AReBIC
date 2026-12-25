@@ -27,7 +27,8 @@ def version_assets():
     """Keep prior GitHub Pages caches from mixing files across releases."""
     index = Path("docs/index.html")
     html = index.read_text(encoding="utf8")
-    for name in ("style.css", "viewer.js", "demo.js", "comparison.js", "stream.js", "hour.js", "prior.js"):
+    for name in ("style.css", "viewer.js", "demo.js", "comparison.js", "stream.js", "hour.js", "prior.js",
+                 "improved.js", "paired.js"):
         version = hashlib.sha256((index.parent / name).read_bytes()).hexdigest()[:12]
         pattern = '"' + re.escape(name) + r'(?:\?v=[0-9a-f]+)?"'
         html, count = re.subn(pattern, f'"{name}?v={version}"', html)

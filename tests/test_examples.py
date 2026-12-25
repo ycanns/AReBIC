@@ -92,7 +92,8 @@ class ReplayTests(unittest.TestCase):
     def test_page_loads_matching_versions(self):
         docs = Path(__file__).parents[1] / "docs"
         html = (docs / "index.html").read_text(encoding="utf8")
-        for asset in ("style.css", "viewer.js", "demo.js", "comparison.js", "hour.js", "stream.js", "prior.js"):
+        for asset in ("style.css", "viewer.js", "demo.js", "comparison.js", "hour.js", "stream.js", "prior.js",
+                      "improved.js", "paired.js"):
             version = hashlib.sha256((docs / asset).read_bytes()).hexdigest()[:12]
             self.assertIn(f'"{asset}?v={version}"', html, asset)
 

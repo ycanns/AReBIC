@@ -70,6 +70,15 @@ class CliTests(unittest.TestCase):
             Path("runs/district-optimize"), workers=1, compare=False, replay=False)
         self.batch.assert_not_called()
 
+    def test_improved_regional_option(self):
+        self.invoke("--network", "va", "--improved")
+        self.single.assert_called_once_with(Experiment(network="va", improved=True),
+                                            Path("runs/va-improved"), gui=False, replay=False)
+        for opts in ([], ["--network", "va", "--mode", "fixed"], ["--network", "va", "--compare"],
+                     ["--network", "district", "--gpu"]):
+            with self.assertRaises(SystemExit), redirect_stderr(io.StringIO()):
+                self.invoke("--improved", *opts)
+
     def test_hourly_regional_ssam_without_online_ssm(self):
         self.invoke("--network", "va", "--compare", "--duration", "3600",
                     "--penetration", "0.5", "--ssam-only")

@@ -29,6 +29,8 @@ def _parser():
     parser.add_argument("--penetration", type=float, default=1, help="equipped vehicle fraction (0..1)")
     parser.add_argument("--mode", choices=("arebic", "fixed"),
                         help="default arebic, or fixed for regions and signal timing options")
+    parser.add_argument("--improved", action="store_true",
+                        help="use cooperative regional AReBIC with rolling platoon reservations (CPU)")
     parser.add_argument("--step", type=float, choices=(0.1, 0.2, 0.5, 1.0), default=0.5)
     parser.add_argument("--threads", type=int, default=1, help="experimental SUMO threads per run")
     action = parser.add_mutually_exclusive_group()
@@ -67,6 +69,8 @@ def _parser():
 
 
 def _execute(args):
+    if args.improved and (args.optimize or args.compare or args.mode == "fixed"):
+        raise ValueError("Use --improved with regional AReBIC, or python -m arebic.upgrade to compare")
     if args.optimize and args.replications is not None:
         raise ValueError("Use --compare to repeat paired VA signal searches")
     if args.compare and (args.network == "single" or args.mode is not None):
@@ -99,9 +103,9 @@ def _execute(args):
             raise ValueError(f"Cannot read --transyt input ({error.strerror})") from error
         greens = timing.greens
         minimum = tuple(max(5, split - CLEARANCE) for split in timing.minimum_splits)
-    mode = args.mode or ("fixed" if fixed and not args.compare else "arebic")
+    mode = args.mode or ("fixed" if fixed and not args.compare and not args.improved else "arebic")
     experiment = Experiment(duration=args.duration, seed=args.seed, scale=args.scale,
-                            penetration=args.penetration, mode=mode, step=args.step,
+                            penetration=args.penetration, mode=mode, step=args.step, improved=args.improved,
                             threads=args.threads, backend=args.backend, network=args.network,
                             greens=greens, min_greens=minimum, ssam=args.ssam or args.ssam_only,
                             ssam_only=args.ssam_only, safety=args.safety or args.ssam or
@@ -113,7 +117,7 @@ def _execute(args):
     elif args.optimize:
         name = "optimize" if args.network == "single" else name + "-optimize"
     elif args.network != "single" and mode == "arebic":
-        name += "-arebic"
+        name += "-improved" if args.improved else "-arebic"
     if batch:
         name += "-batch"
 

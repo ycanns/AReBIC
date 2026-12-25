@@ -49,12 +49,17 @@ class Experiment:
     regional_plan: str = "fixed"
     selected_plan: bool = False
     ssam_only: bool = False
+    improved: bool = False
 
     @property
     def policy(self):
+        if self.improved:
+            return "improved"
         return "optimized" if self.selected_plan or self.regional_plan != "fixed" else self.mode
 
     def validate(self) -> None:
+        if self.improved and (self.mode != "arebic" or self.network == "single" or self.backend != "cpu"):
+            raise ValueError("Improved AReBIC requires regional arebic mode and the CPU scheduler")
         if self.ssam_only and (not self.ssam or self.safety or self.network == "single"):
             raise ValueError("SSAM-only requires a regional SSAM run without SUMO SSM")
         if self.network not in ("single", "district", "va"):
@@ -277,6 +282,14 @@ def run(experiment: Experiment, directory: Path, *, gui=False, replay=False) -> 
               tc.VAR_TYPE, tc.VAR_LENGTH, tc.VAR_EDGES]
     if regional and experiment.mode == "arebic":
         fields.append(tc.VAR_ROUTE_INDEX)
+    static_routes = {}
+    if experiment.improved:
+        # VA routes do not change. Reuse the generated demand rather than
+        # copying entire routes across the TraCI boundary every half second.
+        demand = ET.parse(directory / "demand.rou.xml")
+        routes = {r.get("id"): tuple(r.get("edges").split()) for r in demand.iter("route")}
+        static_routes = {v.get("id"): routes[v.get("route")] for v in demand.iter("vehicle")}
+        fields.remove(tc.VAR_EDGES)
     if replay:
         fields.extend((tc.VAR_POSITION, tc.VAR_ANGLE))
     with ExitStack() as stack:
@@ -304,7 +317,10 @@ def run(experiment: Experiment, directory: Path, *, gui=False, replay=False) -> 
             traci.simulation.subscribe(sim_fields)
             control = None
             if experiment.mode == "arebic":
-                if regional:
+                if experiment.improved:
+                    from .cooperative import CooperativeController
+                    control = CooperativeController(directory / "network.net.xml", events, experiment.step)
+                elif regional:
                     from .va_control import RegionalController
                     control = RegionalController(directory / "network.net.xml", events, gpu or schedule)
                 else:
@@ -321,6 +337,9 @@ def run(experiment: Experiment, directory: Path, *, gui=False, replay=False) -> 
                     for vid in departed:
                         traci.vehicle.subscribe(vid, fields)
                     vehicles = traci.vehicle.getAllSubscriptionResults()
+                    if static_routes:
+                        for vid, data in vehicles.items():
+                            data[tc.VAR_EDGES] = static_routes[vid]
                     granted = control.tick(now, vehicles) if control else set()
                     if grants is not None:
                         grants.write(",".join(sorted(granted)) + "\n")

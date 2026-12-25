@@ -33,6 +33,7 @@ global.document = {
   }
 };
 require(path.join(root, "hour.js"));
+if (!preview || fs.existsSync(path.join(root, "improved.js"))) require(path.join(root, "improved.js"));
 require(path.join(root, "stream.js"));
 const {ensure, hydrate} = window.AREBIC_STREAM;
 
@@ -96,7 +97,7 @@ async function checkRecord(record) {
   assert.equal(frames.at(-1)[4], summary.in_network);
   assert.equal(observed, summary.ssam_trajectory.records);
   // Grants stay visible across multiple steps until the vehicle clears.
-  if (summary.policy === "arebic") assert(summary.grants > 0 && granted >= summary.grants);
+  if (summary.mode === "arebic") assert(summary.grants > 0 && granted >= summary.grants);
   else assert.equal(granted, 0);
   console.log(summary.network, summary.policy, observed, "samples", granted, "granted samples");
 }
@@ -108,11 +109,14 @@ async function main() {
   if (!preview) assert.deepEqual([...networks].sort(), ["district", "va"]);
   for (const network of networks) {
     const group = records.filter(record => record.network === network);
-    assert.deepEqual(group.map(record => record.policy).sort(), ["arebic", "fixed", "optimized"]);
+    const policies = ["arebic", "fixed", "optimized"];
+    if (!preview || window.AREBIC_IMPROVED) policies.push("improved");
+    assert.deepEqual(group.map(record => record.policy).sort(), policies.sort());
     assert.equal(new Set(group.map(record => record.demand_sha256)).size, 1);
     for (const record of group) await checkRecord(record);
   }
-  assert.equal(loaded.size, networks.size * 180);
+  assert.equal(loaded.size, new Set(records.flatMap(record => record.chunks)).size);
+  if (!preview) assert.equal(fs.readdirSync(path.join(root, "tracks")).filter(n => n.endsWith(".js")).length, loaded.size);
   await assert.rejects(ensure({...records[0]}, 0), /Unknown replay/);
   console.log("Verified", loaded.size, "minute chunks");
 }

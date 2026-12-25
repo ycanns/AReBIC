@@ -13,7 +13,17 @@
     window.AREBIC_MARKINGS[network] = map.markings;
   }
   const published = new Set();
-  for (const [key, row] of Object.entries(index.records)) {
+  // The optional upgrade shares the corresponding base network geometry.
+  // Keep the three original records available when it is absent.
+  const records = {...index.records};
+  for (const network of ["va", "district"]) {
+    const key = network + "_improved";
+    const row = window.AREBIC_IMPROVED?.records?.[key];
+    if (index.maps[network] && row?.summary?.network === network && row.summary.policy === "improved") {
+      records[key] = row;
+    }
+  }
+  for (const [key, row] of Object.entries(records)) {
     const {center, lanes, junctions} = index.maps[row.summary.network];
     demos[key] = {...row.summary, ...row, center, lanes, junctions};
     published.add(demos[key]);
