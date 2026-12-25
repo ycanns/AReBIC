@@ -28,7 +28,8 @@ def version_assets():
     index = Path("docs/index.html")
     html = index.read_text(encoding="utf8")
     for name in ("style.css", "viewer.js", "demo.js", "comparison.js", "stream.js", "hour.js", "prior.js",
-                 "improved.js", "paired.js", "exits.js", "requests.js", "turns.js", "indicators.js", "rse.js"):
+                 "improved.js", "paired.js", "exits.js", "requests.js", "turns.js", "indicators.js", "rse.js",
+                 "traffic.js", "traffic-data.js"):
         version = hashlib.sha256((index.parent / name).read_bytes()).hexdigest()[:12]
         pattern = '"' + re.escape(name) + r'(?:\?v=[0-9a-f]+)?"'
         html, count = re.subn(pattern, f'"{name}?v={version}"', html)

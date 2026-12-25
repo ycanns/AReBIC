@@ -10,3 +10,4 @@ docs/exits.js -diff linguist-generated=true
 docs/turns.js -diff linguist-generated=true
 docs/requests.js -diff linguist-generated=true
 docs/fourway.js -diff linguist-generated=true
+docs/traffic-data.js -diff linguist-generated=true

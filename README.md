@@ -12,6 +12,12 @@ AReBIC 단일 교차로와 VA 도로망의 교통·안전 실험을 **Python과 
 
 재생을 누르고 차량을 클릭하면 해당 차량의 ID와 속도를 보면서 이동을 따라간다. **교차로 확대** 목록이나 지도에서 파란 원을 누르면 신호 교차로의 진입 전 정지율이 나온다. 보라색 마름모는 수정한 우선통행 교차로다. [32번](https://ycanns.github.io/AReBIC/?demo=va_arebic&junction=32) · [82번](https://ycanns.github.io/AReBIC/?demo=va_arebic&junction=82) · [335번](https://ycanns.github.io/AReBIC/?demo=va_arebic&junction=335)에서 **수정 전 충돌 장면 보기**를 펼치면 이전 8초간의 차량 움직임을 따로 재생할 수 있다. **차량 많은 곳**은 현재 시각에 반경 75 m 안의 차량이 가장 많은 신호 교차로를 찾는다. 휠·핀치·+/−로 배율을 바꾸고 지도를 드래그할 수 있다. 주행 기록은 1분 단위로 불러오며 최신 브라우저에서 재생한다.
 
+**[320번 교차로와 차량 v35의 궤적 보기](https://ycanns.github.io/AReBIC/?demo=district_requests&junction=320&t=80&vehicle=v35)** · [1시간 기록에서 차량 한 대 따라가기](https://ycanns.github.io/AReBIC/?demo=district_archive&t=180&vehicle=v1)
+
+- 지도나 예약표에서 차량을 누르면 **민트색 실선**이 지나온 경로를, **분홍색 점선**이 이후 경로를 표시한다. 두 선 모두 해당 실행에서 기록한 궤적이다. **경로 전체 보기**로 한눈에 확인하거나 **차량 따라가기**로 돌아간다. 재생 시각을 바꾸면 두 경로의 경계도 이동한다.
+- **네트워크 교통량**은 실제 출발 대수와 선택 교차로의 진입 대수를 최근 60초와 누적으로 나눠 보여준다. 시작 후 60초까지는 경과한 시간만 센다. 단일 교차로는 자동으로 선택한다. 위 링크의 부분망 80초 시점에는 최근 60초간 네트워크에 115대, 320번 교차로에 12대가 진입했다.
+- **네트워크 밀도**는 운행 중인 전체 차량 수를 내부 연결로를 제외한 차로 연장으로 나눈 값이다. 같은 시점에 139대가 운행 중이고 차로 연장은 87.825 km이므로 밀도는 1.58대/차로·km다. 화면을 확대해도 계산 범위는 같다. 이전 로컬 파일에서 확인할 수 없는 값은 –로 표시한다.
+
 ## VA 네 방식의 교통 효율과 SSAM 비교
 
 [결합형 전체망 재생](https://ycanns.github.io/AReBIC/?demo=va_hybrid&junction=busy) · [결합형 부분망 재생](https://ycanns.github.io/AReBIC/?demo=district_hybrid&junction=busy) · [예약 방식과 회전 판정](MODEL.md#차량별-상류-예약과-협력-제어의-결합)
@@ -330,6 +336,8 @@ LIBSUMO_AS_TRACI=quiet python -m arebic --network district --compare --replicati
 네트워크별 `comparison.csv`에는 9개 실행이, `comparison.json`의 `pooled`에는 가중 합산 결과가 들어간다. 시드별 `search/optimization.csv`에는 기본 6개와 추가 탐색이 필요할 때 평가한 8개가 기록된다. 3종 실험을 별도로 게시할 때만 `python -m arebic.hourly --root runs/hour`를 실행해 `docs/hour.js`와 재생 궤적을 갱신한다. 게시 시점의 도로망 버전과 화면 설명도 일치시킨다.
 
 간단히 시험할 때는 한 네트워크에서 `--replications 3`을 빼고 `--duration 120 --replay`로 바꿔 별도 폴더에 실행한다. **기록 열기**에서 `comparison.replay.json`을 선택하면 세 방식을 함께 비교할 수 있다. 장시간 실험은 단일 JSON이 매우 커지므로 위의 분 단위 재생을 권장한다.
+
+새 `--replay` 파일에는 교통량과 차로 연장이 함께 저장된다. 1시간 자료를 게시할 때는 해당 실행의 `fcd.xml.gz`와 도로망을 사용해 교통량도 갱신한다. 예를 들어 3종 비교 자료를 갱신한 경우 `python -m arebic.traffic --archive runs/hour --workers 3`을 실행한다. 복원망의 두 방식은 `--baseline`과 `--improved`에 각각의 실행 루트를 지정한다. 각 실행의 분별 파일 해시가 그대로인 경우에만 기존 집계를 재사용한다. 마지막으로 `python -m arebic.examples --assets-only`로 자산 버전을 갱신한다.
 
 ## 멀티코어와 GPU
 

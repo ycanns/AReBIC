@@ -47,9 +47,9 @@
 
   // Decode each minute to compact typed arrays. Materialize ordinary JS
   // vehicle arrays only for the few frames currently being displayed.
-  function decode(bytes, rows) {
+  function decode(bytes, rows, selected) {
     const view = new DataView(bytes);
-    const frames = rows.map(row => new Int32Array(row[4] * 4));
+    const frames = rows.map(row => selected === undefined ? new Int32Array(row[4] * 4) : []);
     const cursor = new Uint32Array(rows.length);
     let offset = 0;
     while (offset < view.byteLength) {
@@ -57,6 +57,13 @@
       const first = view.getUint8(offset + 2);
       const end = first + view.getUint8(offset + 3);
       if (end <= first || end > rows.length) throw new Error("Invalid track length");
+      if (selected !== undefined && (id & 32767) !== selected) {
+        // Skip other trips without allocating all vehicles for this minute.
+        // One 15-byte absolute pose followed by 5-byte deltas (hourly._pack).
+        offset += 15 + 5 * (end - first - 1);
+        if (offset > view.byteLength) throw new Error("Truncated track");
+        continue;
+      }
       let x = view.getInt32(offset + 4, true), y = view.getInt32(offset + 8, true);
       offset += 12;
       for (let tick = first; tick < end; tick++) {
@@ -95,19 +102,32 @@
       script.src = "tracks/" + key + ".js";
       script.onload = script.onerror = () => {
         script.remove();
-        if (pending.delete(key)) reject(new Error("Missing trajectory data"));
+        if (pending.get(key) === resolve) {
+          pending.delete(key);
+          reject(new Error("Missing trajectory data"));
+        }
       };
       document.head.append(script);
     });
   }
 
-  async function unpack(record, block, key) {
+  async function inflate(key) {
     const encoded = await read(key);
     const bytes = Uint8Array.fromBase64 ? Uint8Array.fromBase64(encoded)
       : Uint8Array.from(atob(encoded), c => c.charCodeAt(0));
     const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));
-    const raw = await new Response(stream).arrayBuffer();
-    return decode(raw, record.frames.slice(block * record.block, (block + 1) * record.block));
+    return new Response(stream).arrayBuffer();
+  }
+
+  // A seek and a trajectory request may need the same file concurrently.
+  // Share that work, but only playback may promote a minute into the LRU.
+  const inflating = new Map();
+  async function unpack(record, block, key, selected) {
+    if (!inflating.has(key)) {
+      inflating.set(key, inflate(key).finally(() => inflating.delete(key)));
+    }
+    const raw = await inflating.get(key);
+    return decode(raw, record.frames.slice(block * record.block, (block + 1) * record.block), selected);
   }
 
   function minute(record, block) {
@@ -147,6 +167,71 @@
     return vehicles;
   }
 
+  async function tripMinute(record, block, vehicle) {
+    const key = record.chunks[block];
+    const rows = await (cache.get(key) || unpack(record, block, key, vehicle));
+    return rows.map((sample, tick) => {
+      for (let i = 0; i < sample.length; i += 4) {
+        if ((sample[i] & 32767) === vehicle) {
+          return [block * record.block + tick, sample[i + 1] / 10, sample[i + 2] / 10];
+        }
+      }
+      return null;
+    });
+  }
+
+  // Start at the clicked frame and expand one minute at a time in each
+  // direction. A missing sample or a jump (same limit as position in the
+  // viewer) terminates that side of the trip, even at a minute boundary.
+  async function trajectory(record, id, frame, onUpdate, isCurrent = () => true) {
+    if (!published.has(record) || !Number.isInteger(frame) || !record.frames[frame]) {
+      throw new Error("Unknown replay or frame");
+    }
+    if (typeof id !== "string" || !/^v(0|[1-9]\d*)$/.test(id) || Number(id.slice(1)) >= 32768) {
+      throw new Error("Unknown vehicle ID");
+    }
+    if (!isCurrent()) return;
+    const vehicle = Number(id.slice(1)), block = Math.floor(frame / record.block);
+    const samples = await tripMinute(record, block, vehicle);
+    if (!isCurrent()) return;
+    const origin = samples[frame % record.block];
+    if (!origin) {
+      onUpdate([]);
+      return;
+    }
+    let points = [origin];
+    const limit = 24 * record.step;
+    const queue = [];
+    function extend(rows, minute, direction) {
+      let last = direction < 0 ? points[0] : points[points.length - 1];
+      let i = last[0] + direction - minute * record.block;
+      const added = [];
+      while (i >= 0 && i < rows.length) {
+        const next = rows[i];
+        if (!next) break;
+        const dx = next[1] - last[1], dy = next[2] - last[2];
+        if (dx * dx + dy * dy > limit * limit) break;
+        added.push(next);
+        last = next;
+        i += direction;
+      }
+      if (added.length) points = direction < 0 ? added.reverse().concat(points) : points.concat(added);
+      if ((i < 0 || i >= rows.length) && record.chunks[minute + direction]) {
+        queue.push([minute + direction, direction]);
+      }
+      return added.length > 0;
+    }
+    extend(samples, block, -1);
+    extend(samples, block, 1);
+    onUpdate(points);
+    while (queue.length && isCurrent()) {
+      const [minute, direction] = queue.shift();
+      const rows = await tripMinute(record, minute, vehicle);
+      if (!isCurrent()) return;
+      if (extend(rows, minute, direction)) onUpdate(points);
+    }
+  }
+
   let generation = 0;
   const visible = new Set();
   function hydrate(record, frame) {
@@ -184,5 +269,5 @@
     if (ticket === generation) hydrate(record, frame);
   }
 
-  window.AREBIC_STREAM = {accept, ensure, hydrate};
+  window.AREBIC_STREAM = {accept, ensure, hydrate, trajectory};
 })();

@@ -17,7 +17,7 @@ player.onload = () => {
     const find = selector => doc.querySelector(selector);
     const list = find("#requestScroll"), table = find("#requestRows");
     const header = list.querySelector("th"), outer = find("#requestWidth");
-    const heights = () => [".stats", ".summary", "#plot", "#requestPanel"]
+    const heights = () => [".stats", ".traffic", ".summary", "#plot", "#flowPlot", "#requestPanel"]
       .map(selector => box(find(selector)).height).join();
     const jump = index => {
       find("#timeline").value = index;
@@ -25,6 +25,8 @@ player.onload = () => {
     };
     check(find("#time").textContent === "80" && find("#status").textContent === "일시 정지",
           "회전 장면의 재생 시각");
+    check(find("#flowName").textContent === "단일 교차로" && find("#junctionFlow").textContent === "32",
+          "단일 교차로 자동 집계");
     const start = Number(find("#timeline").value);
     const frames = player.contentWindow.AREBIC_REQUESTS.single_requests.frames;
     const cases = [0, 1, 4, 6, 7].map(count => [count,
@@ -34,6 +36,8 @@ player.onload = () => {
       jump(start);
       const full = heights(), row = box(table.rows[0]).height, y = box(header).top;
       check(table.rows.length > 7 && box(find("#plot")).height === 57, "차량 수와 그래프 높이");
+      check(box(find("#flowPlot")).height === 48 &&
+        find(".traffic").clientWidth >= find(".traffic").scrollWidth, "교통량 카드 너비와 그래프 높이");
       check(list.clientHeight === box(header).height + 6 * row, "표 머리글과 여섯 행");
       check(list.scrollWidth === list.clientWidth, "가로 스크롤 위치");
       list.scrollTop = row;
@@ -59,6 +63,44 @@ player.onload = () => {
           "전체망 결합형 전환 시 새 예약표 표시");
     find('[data-network="district"]').click();
     check(example.value === "district_hybrid" && table.rows.length, "부분망 결합형 전환");
+    example.value = "district_requests";
+    example.dispatchEvent(new Event("change"));
+    jump(start);
+    const junction = find("#junction");
+    junction.value = "320";
+    junction.dispatchEvent(new Event("change"));
+    const values = () => ["flow", "flowTotal", "junctionFlow", "junctionTotal", "density"]
+      .map(id => find("#" + id).textContent).join("/");
+    check(find("#flowName").textContent === "320번 교차로" && values() === "115/139/12/12/1.58",
+          "선택 교차로, 네트워크 진입 대수와 밀도");
+    jump(79);
+    check(values() === "65/65/0/0/0.74" && find("#period").textContent.includes("40초"), "첫 1분과 역탐색");
+    jump(start);
+    check(values() === "115/139/12/12/1.58", "이동 집계 복원");
+    table.querySelector("button").click();
+    check(!find("#routeKey").hidden && !find("#fitRoute").disabled, "차량별 궤적 표시");
+    const canvas = find("#cars");
+    const pixels = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height).data;
+    let past = 0, later = 0;
+    for (let i = 0; i < pixels.length; i += 4) {
+      if (pixels[i] === 103 && pixels[i+1] === 255 && pixels[i+2] === 203) past++;
+      if (pixels[i] === 255 && pixels[i+1] === 152 && pixels[i+2] === 206) later++;
+    }
+    check(past > 10 && later > 10, "지나온 경로와 이후 경로의 실제 그리기");
+    find("#fitRoute").click();
+    check(find("#fitRoute").textContent === "차량 따라가기", "경로 전체 확대");
+    find("#unfollow").click();
+    find("#fit").click();
+    check(find("#routeKey").hidden && values() === "115/139/–/–/1.58", "선택 해제 후 값 초기화");
+    const win = player.contentWindow;
+    win.openRecord({...win.AREBIC_REQUESTS.district_requests, traffic: undefined,
+      stream: true, chunks: win.AREBIC_DEMOS.va.chunks}, "legacy.json");
+    jump(start);
+    junction.value = "320";
+    junction.dispatchEvent(new Event("change"));
+    table.querySelector("button").click();
+    check(values() === "115/139/–/–/–" && !find("#routeKey").hidden,
+          "이전 로컬 기록에는 공개 예제의 지시등이나 교통량 자료를 연결하지 않음");
     result.textContent = "PASS";
   } catch (error) {
     result.textContent = "FAIL " + error;

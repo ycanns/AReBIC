@@ -362,7 +362,9 @@ def run(experiment: Experiment, directory: Path, *, gui=False, replay=False) -> 
             if replay:
                 from .coverage import coverage
                 from .indicators import turn_masks
+                from .traffic import Traffic
                 path = directory / "network.net.xml"
+                traffic = Traffic(path)
                 header = dict(asdict(experiment), center=network.center, lanes=network.lanes,
                               turns=turn_masks(path))
                 if control:
@@ -392,6 +394,8 @@ def run(experiment: Experiment, directory: Path, *, gui=False, replay=False) -> 
                     if replay:
                         frame = [now, stats["arrived"], list(_replay_frame(
                             vehicles, granted, control.trace if experiment.upstream_requests else None))]
+                        for row in frame[2]:
+                            traffic.observe(row[0], row[8], step)
                         if step:
                             stream.write(",")
                         stream.write(json.dumps(frame, separators=(",", ":")))
@@ -433,6 +437,7 @@ def run(experiment: Experiment, directory: Path, *, gui=False, replay=False) -> 
                         round(rate / result["vehicle_km"], 3) if result["vehicle_km"] else None)
         if replay:
             stream.write('],"summary":' + json.dumps(result))
+            stream.write(',"traffic":' + json.dumps(traffic.result(), separators=(",", ":")))
             if experiment.ssam:
                 conflicts = replay_conflicts(directory, experiment.step)
                 stream.write(',"conflicts":' + json.dumps(conflicts, allow_nan=False))

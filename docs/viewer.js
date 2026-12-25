@@ -20,6 +20,7 @@ let coverage = [], showCoverage = true, blinker, lastTable, requestView;
 const query = new URLSearchParams(window.location.search);
 const requestedDemo = query.get("demo");
 let initialJunction = query.get("junction");
+let initialVehicle = query.get("vehicle");
 let lastDemo = bundled.has(requestedDemo) ? requestedDemo
   : bundled.has("single_requests") ? "single_requests" : bundled.keys().next().value;
 let demos = bundled;
@@ -30,6 +31,7 @@ let frame = 0, zoom = 1, playing = false, clock = 0, previousTick, animation;
 let targets = [], drag, redraw, followed = null;
 let focus, bounds, roadPath, maxZoom, fitScale, roadLines, detail;
 let junctions = [], signals = [], markers = [], selectedJunction = null;
+let traffic, junctionCounts, route;
 const priorityChanges = new Map([
   ["32", "우측 분기 연결부를 두 차로 폭인 7 m만큼 오른쪽으로 옮겨 도로망 변환 중 생긴 교차를 없앴습니다."],
   ["82", "두 분기 경로가 아직 갈라지지 않은 교차로 내부 직진 차로에서만 승용차의 오른쪽 차로 변경을 제한했습니다."],
@@ -181,6 +183,7 @@ function prepareMap() {
 // This diagnostic is always for the entire displayed seed, never a moving
 // window or the three-seed comparison. Sum the counts before taking ratios.
 function showJunctionReport() {
+  plotTraffic();
   const panel = el("junctionReport");
   panel.hidden = true;
   el("siteTools").hidden = true;
@@ -314,6 +317,8 @@ function showSiteTools() {
 
 function clearTracking() {
   followed = null;
+  route = null;
+  el("routeKey").hidden = true;
   el("tracking").hidden = true;
   el("vehicle").hidden = true;
   cars.classList.remove("target");
@@ -362,27 +367,32 @@ function busyJunction() {
   goToJunction(best);
 }
 
-// A shared link can open a junction or the busiest signal at the initial
-// playback time. Apply it only once, after the first trajectory chunk arrives.
-function openInitialJunction() {
-  if (!initialJunction) return;
-  if (demos !== bundled || bundled.get(requestedDemo) !== data || !junctions.length) {
-    initialJunction = null;
+// Resolve a shared junction and vehicle only in the named public record,
+// once the first frame has loaded. IDs are reused across simulations.
+function openInitialView() {
+  if (!initialJunction && !initialVehicle) return;
+  if (demos !== bundled || bundled.get(requestedDemo) !== data) {
+    initialJunction = initialVehicle = null;
     return;
   }
   if (buffering) return;
-  const requested = initialJunction;
-  initialJunction = null;
+  const requested = initialJunction, vehicle = initialVehicle;
+  initialJunction = initialVehicle = null;
   if (requested === "busy") busyJunction();
   else {
     const id = requested === "300" && pairRecords.includes(data) ? "299" : requested;
     const node = junctions.find(n => String(n.id) === id);
     if (node) goToJunction(node);
   }
+  if (vehicle && data.frames[frame][2].some(car => car[0] === vehicle)) follow(vehicle);
 }
 
 function zoomAt(factor, x = 0, y = 0) {
   if (!data || !scale) return;
+  if (route) {
+    route.fit = false;
+    x = y = 0;
+  }
   const next = Math.max(1, Math.min(maxZoom, zoom * factor));
   // Keep the location under the cursor fixed while zooming.
   const delta = (1 - zoom / next) / scale;
@@ -407,6 +417,12 @@ function drawRoads(repaint = true) {
   const {left, right, bottom, top} = bounds;
   fitScale = 0.91 * Math.min(width / Math.max(right - left, 1), height / Math.max(top - bottom, 1));
   maxZoom = Math.max(1, Math.min(width, height) / (30 * fitScale));
+  if (route?.fit && route.bounds) {
+    const b = route.bounds;
+    focus = [(b.left + b.right) / 2, (b.bottom + b.top) / 2];
+    zoom = Math.max(1, Math.min(width * .79 / Math.max(45, b.right - b.left),
+      height * .68 / Math.max(45, b.top - b.bottom)) / fitScale);
+  }
   zoom = Math.min(maxZoom, zoom);
   scale = fitScale * zoom;
   if (zoom === 1) focus = [...bounds.center];
@@ -568,6 +584,98 @@ function follow(id) {
   drawRoads();
 }
 
+// Follow the same continuous portion of a recorded trip in either direction.
+// Never draw a straight line across a missing observation or a teleport.
+function localRoute(car) {
+  const points = [[frame, car[1], car[2]]];
+  for (const direction of [-1, 1]) {
+    let last = car;
+    for (let i = frame + direction; data.frames[i]; i += direction) {
+      const next = data.frames[i][2].find(v => v[0] === car[0]);
+      const gap = Math.abs(data.frames[i][0] - data.frames[i - direction][0]);
+      if (!next || Math.hypot(next[1] - last[1], next[2] - last[2]) > 24 * gap) break;
+      points.push([i, next[1], next[2]]);
+      last = next;
+    }
+    if (direction < 0) points.reverse();
+  }
+  return points;
+}
+
+function startRoute(car) {
+  const trip = {points: [], anchor: frame, loading: streamed(), fit: route?.fit ?? false};
+  route = trip;
+  const status = el("routeStatus");
+  const current = () => route === trip;
+  const accept = points => {
+    if (!current()) return;
+    trip.points = points;
+    trip.bounds = points.length ? lineBounds(points.map(p => [p[1], p[2]])) : null;
+    el("fitRoute").disabled = points.length < 2;
+  };
+  el("fitRoute").disabled = true;
+  status.hidden = !trip.loading;
+  if (!trip.loading) {
+    accept(localRoute(car));
+    return;
+  }
+  status.textContent = "경로 불러오는 중";
+  window.AREBIC_STREAM.trajectory(data, car[0], frame, points => {
+    if (!current()) return;
+    accept(points);
+    if (trip.fit) drawRoads();
+    else drawCars();
+  }, current).then(() => {
+    if (!current()) return;
+    trip.loading = false;
+    status.hidden = true;
+    drawCars();
+  }).catch(() => {
+    if (!current()) return;
+    trip.loading = false;
+    status.textContent = "경로 일부 누락";
+  });
+}
+
+function drawRoute(c, car, x, y) {
+  const coversFrame = route?.points.length && frame >= route.points[0][0] &&
+    frame <= route.points[route.points.length - 1][0];
+  if (!route || (!coversFrame && route.anchor !== frame &&
+      (!route.loading || Math.abs(frame - route.anchor) > data.block))) startRoute(car);
+  el("routeKey").hidden = false;
+  el("fitRoute").textContent = route.fit ? "차량 따라가기" : "경로 전체 보기";
+  const points = route.points;
+  if (!points.length) return;
+  const i = frame - points[0][0];
+  if (i < 0 || i >= points.length) return;
+  c.save();
+  c.lineJoin = c.lineCap = "round";
+  const weight = Math.min(5, Math.max(2.6, .68 * scale));
+  for (const past of [true, false]) {
+    // Split at the interpolated bumper, including between two samples.
+    c.beginPath();
+    c.moveTo((x - focus[0]) * scale, (focus[1] - y) * scale);
+    for (let j = past ? i : i + 1; j >= 0 && j < points.length; j += past ? -1 : 1) {
+      c.lineTo((points[j][1] - focus[0]) * scale, (focus[1] - points[j][2]) * scale);
+    }
+    c.setLineDash(past ? [] : [10, 9]);
+    c.lineWidth = weight + 2.8;
+    c.strokeStyle = "#041622cc";
+    c.stroke();
+    c.lineWidth = weight;
+    c.strokeStyle = past ? "#67ffcb" : "#ff98ce";
+    c.stroke();
+  }
+  c.restore();
+}
+
+el("fitRoute").onclick = () => {
+  if (!route?.bounds) return;
+  route.fit = !route.fit;
+  if (!route.fit) zoom = zoomFor(85);
+  drawRoads();
+};
+
 function drawCar(c, length, w, cv, grant, tracked, bodyColor) {
   const box = (x, y, width, height, radius) => {
     c.beginPath();
@@ -637,6 +745,7 @@ function drawCars() {
   c.clearRect(-width / 2, -height / 2, width, height);
   const [time, , vehicles] = data.frames[frame];
   targets = [];
+  if (buffering) el("routeKey").hidden = true;
   if (buffering || !vehicles) return;
   const fraction = Math.max(0, Math.min(1,
     (clock - time) / ((data.frames[frame + 1]?.[0] ?? time) - time || 1)));
@@ -646,10 +755,11 @@ function drawCars() {
     if (car) {
       const [x, y, angle, speed] = position(car, fraction);
       const centre = [x - Math.sin(angle) * 2.38, y - Math.cos(angle) * 2.38];
-      if (Math.hypot(centre[0] - focus[0], centre[1] - focus[1]) * scale > 0.3) {
+      if (!route?.fit && Math.hypot(centre[0] - focus[0], centre[1] - focus[1]) * scale > 0.3) {
         focus = centre;
         drawRoads(false);
       }
+      drawRoute(c, car, x, y);
       el("tracking").hidden = false;
       el("trackedId").textContent = (car[5] ? "CV " : "일반 ") + car[0] + " 추적 중";
       const plan = car[10];
@@ -713,6 +823,16 @@ function drawCars() {
     if (labels) {
       c.fillStyle = "#e8f4ff";
       c.fillText(node.id, x, y + 4);
+    }
+  }
+  if (overview && followed !== null) {
+    const target = targets.find(v => v[2] === followed);
+    if (target) {
+      c.beginPath();
+      c.arc(target[0], target[1], 7, 0, Math.PI * 2);
+      c.strokeStyle = "#fff";
+      c.lineWidth = 2;
+      c.stroke();
     }
   }
   drawConflicts(c);
@@ -871,6 +991,49 @@ function plot() {
   el("elapsed").setAttribute("d", path);
 }
 
+// The graph uses one scale for the two rolling counts, and a separate
+// cumulative column. Neither depends on the viewport or on playback speed.
+function plotTraffic() {
+  const id = networkOf(data) === "single" ? "J" : selectedJunction?.id;
+  const name = id === "J" ? "단일 교차로" : id === "299" && pairRecords.includes(data)
+    ? "299·300번" : id != null ? id + "번 교차로" : "교차로 미선택";
+  el("flowName").textContent = name;
+  el("siteFlow").classList.toggle("empty", id == null);
+  junctionCounts = traffic.junction(id);
+  const high = counts => counts?.recent.reduce((a, b) => Math.max(a, b), 1) ?? 1;
+  const peak = Math.max(high(traffic.network), high(junctionCounts));
+  for (const [key, counts] of [["flowTrace", traffic.network], ["junctionTrace", junctionCounts]]) {
+    const path = counts?.recent.map((value, i) => (i ? "L" : "M") +
+      graphX(data.frames[i][0]).toFixed(2) + " " + (46 - 43 * value / peak).toFixed(2)).join("");
+    el(key).setAttribute("d", path || "");
+  }
+  el("flowPlot").setAttribute("aria-label", "최근 60초 진입 대수 추이 · 네트워크 전체" +
+    (junctionCounts ? "와 " + name : "") + " · 세로축 0~" + peak + "대");
+  el("flowPlot").style.visibility = traffic.network || junctionCounts ? "visible" : "hidden";
+  el("flowName").title = id == null ? "지도나 교차로 확대 메뉴에서 교차로를 선택하세요." : name;
+  const length = traffic.laneKm;
+  el("density").closest("dl").title = length
+    ? "운행 중인 차량 수 ÷ 내부 연결로를 제외한 전체 차로 길이 " + length.toFixed(2) + " km"
+    : "이 기록에는 전체 차로 길이가 없습니다.";
+  if (data.frames[frame]) updateTraffic();
+}
+
+function updateTraffic() {
+  const [time, , vehicles, , active] = data.frames[frame];
+  el("period").textContent = time < 60 ? "첫 " + time + "초" : "최근 60초";
+  const format = n => n == null ? "–" : n.toLocaleString("ko-KR");
+  el("flow").textContent = format(traffic.network?.recent[frame]);
+  el("flowTotal").textContent = format(traffic.network?.total[frame]);
+  el("junctionFlow").textContent = format(junctionCounts?.recent[frame]);
+  el("junctionTotal").textContent = format(junctionCounts?.total[frame]);
+  el("density").textContent = traffic.laneKm
+    ? ((streamed() ? active : vehicles.length) / traffic.laneKm).toFixed(2) : "–";
+  const x = graphX(time);
+  el("laterFlow").setAttribute("x", x);
+  el("laterFlow").setAttribute("width", 300 - x);
+  for (const attr of ["x1", "x2"]) el("flowCursor").setAttribute(attr, x);
+}
+
 // An imported JSON file may never opt into fetching remote assets.
 function streamed() {
   return demos === bundled && data.stream === true;
@@ -891,6 +1054,7 @@ function selectFrame(i, scrubbing = false) {
   const generation = ++readGeneration;
   frame = i;
   updateQueue();
+  updateTraffic();
   if (streamed()) window.AREBIC_STREAM?.hydrate?.(data, i);
   const row = data.frames[i];
   const [time, count, vehicles] = row;
@@ -928,7 +1092,7 @@ function selectFrame(i, scrubbing = false) {
       throw new Error("Incomplete trajectory chunk");
     }
     presentFrame();
-    openInitialJunction();
+    openInitialView();
     setPlaying(playing && i < record.frames.length - 1);
   }).catch(() => {
     if (generation !== readGeneration) return;
@@ -1435,10 +1599,11 @@ function openRecord(file, name) {
   // Keep local data in a separate collection, even for the same VA network.
   // Nothing from the file is placed in the URL, storage, or bundled examples.
   filename = name;
+  const localRecord = record => ({...record, stream: false, chunks: undefined});
   demos = comparison ? new Map(originalButtons.map(button => {
     const key = button.dataset.policy;
-    return [key, file.records.find(record => record.policy === key)];
-  })) : new Map([["local", file]]);
+    return [key, localRecord(file.records.find(record => record.policy === key))];
+  })) : new Map([["local", localRecord(file)]]);
   el("imported").hidden = false;
   el("importName").textContent = (comparison ? "내 비교 실험 · " : "내 주행 기록 · ") + name;
   data = null;
@@ -1458,6 +1623,7 @@ function load(key, initial = false) {
   const resume = compare && playing;
   const time = compare && data.frames[frame][0];
   data = record;
+  traffic = window.AREBIC_TRAFFIC.prepare(data, streamed());
   const fixed = data.mode === "fixed", s = data.summary;
   const seconds = value => value === null ? "–" : value.toFixed(1) + "초";
   el("error").hidden = true;
@@ -1521,7 +1687,7 @@ function load(key, initial = false) {
   drawRoads();
   if (hasRequestPlans(data) && !initialJunction && networkOf(data) !== "single" &&
       !compare && !local) busyJunction();
-  openInitialJunction();
+  openInitialView();
   setPlaying(resume);
 }
 
