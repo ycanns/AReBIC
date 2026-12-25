@@ -22,10 +22,17 @@ HALTED_M_S = 0.1
 
 
 class RegionalController:
-    def __init__(self, path: Path, events, scheduler: Scheduler = schedule):
+    def __init__(self, path: Path, events, scheduler: Scheduler = schedule, *, request_step=None):
         self.nodes = load_junctions(path)
         self.events = events
         self.gates = {j: Admission(scheduler) for j in self.nodes}
+        self.trace = self.upstream = None
+        if request_step is not None:
+            from .orchestration import RequestGate
+            from .upstream import Upstream
+            self.gates = {j: RequestGate(request_step) for j in self.nodes}
+            self.upstream = Upstream(path, self.nodes)
+            self.trace = {}
         self.incoming = {lane: j for j, node in self.nodes.items() for lane in node.incoming}
         self.internal = {lane: (j, i) for j, node in self.nodes.items()
                          for lane, i in node.internal.items()}
@@ -57,12 +64,14 @@ class RegionalController:
                               int(car.connected), round(car.distance, 3), round(car.speed, 3),
                               round(plan.arrival, 3) if plan else "",
                               round(plan.delay, 3) if plan else "",
-                              round(plan.speed_cap, 3) if event == "advice" else "", j])
+                              round(plan.speed_cap, 3) if event == "advice" else "", j] +
+                             ([round(car.acceleration, 4), car.first_seen] if self.trace is not None else []))
 
     @staticmethod
-    def _car(vid, data, move, first, distance):
+    def _car(vid, data, move, first, distance, upstream=False):
         return Approach(vid, move, first, distance, data[tc.VAR_SPEED],
-                        data[tc.VAR_ALLOWED_SPEED], data[tc.VAR_LENGTH], data[tc.VAR_TYPE] == "cv")
+                        data[tc.VAR_ALLOWED_SPEED], data[tc.VAR_LENGTH], data[tc.VAR_TYPE] == "cv",
+                        data.get(tc.VAR_ACCELERATION, 0.), upstream)
 
     def _observe(self, now, vehicles):
         approaches, crossing = defaultdict(list), defaultdict(set)
@@ -88,16 +97,30 @@ class RegionalController:
                 if dst in self.short:
                     free[dst] = 0.
                 continue
-            if lane not in self.incoming:
-                continue
+            extra = lane not in self.incoming
+            if extra:
+                resolved = self.upstream.resolve(data) if self.upstream else None
+                if not resolved:
+                    continue
+                lane, distance, exit_edge = resolved
+            else:
+                distance = self.nodes[self.incoming[lane]].incoming[lane] - data[tc.VAR_LANEPOSITION]
+                if distance > CHECKPOINTS[0][0]:
+                    continue
+                route, at = data[tc.VAR_EDGES], data[tc.VAR_ROUTE_INDEX]
+                exit_edge = route[at + 1] if 0 <= at < len(route) - 1 else None
             j = self.incoming[lane]
             node = self.nodes[j]
-            distance = node.incoming[lane] - data[tc.VAR_LANEPOSITION]
-            if distance > CHECKPOINTS[0][0]:
-                continue
             # Intent must be read from the next edge, not the final destination.
-            route, at = data[tc.VAR_EDGES], data[tc.VAR_ROUTE_INDEX]
-            moves = node.movements.get((lane, route[at + 1])) if 0 <= at < len(route) - 1 else None
+            moves = node.movements.get((lane, exit_edge))
+            if self.upstream and exit_edge is not None:
+                # A request can be observed before a required lane change.
+                seen.add((j, vid))
+                requested = self.first.setdefault((j, vid), now)
+                # Pending is distinct from an assigned slot. The planner
+                # overwrites this sample only when the request is eligible.
+                self.trace[vid] = (j, round(distance, 2), requested, 0, None,
+                                   moves[0].turn if moves else "?")
             if not moves:
                 # A trip may end here or still need a strategic lane change.
                 # Keep its followers from opening this lane on its behalf.
@@ -108,7 +131,7 @@ class RegionalController:
             key = (j, vid)
             seen.add(key)
             first = self.first.setdefault(key, now)
-            car = self._car(vid, data, moves[0], first, distance)
+            car = self._car(vid, data, moves[0], first, distance, extra)
             approaches[j].append((lane, car))
 
         for j, gate in self.gates.items():
@@ -142,6 +165,8 @@ class RegionalController:
                 for j, pairs in approaches.items()}, crossing
 
     def tick(self, now, vehicles):
+        if self.trace is not None:
+            self.trace.clear()
         approaches, crossing = self._observe(now, vehicles)
         caps, granted = {}, set()
         for j, gate in self.gates.items():
@@ -150,6 +175,9 @@ class RegionalController:
                 continue
             previous = set(gate.active)
             green, plans = gate.update(now, cars, crossing[j])
+            if self.trace is not None:
+                from .orchestration import trace_plans
+                trace_plans(self.trace, j, cars, plans)
             granted.update(gate.active)
             state = ["r"] * self.nodes[j].size
             for car in cars:

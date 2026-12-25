@@ -17,7 +17,7 @@ NETWORK = """<net>
   <location convBoundary="0,0,100,80"/>
   <edge id="E">
     <lane id="E_0" index="0" width="3.5" shape="0,10 3,10 10,10"/>
-    <lane id="E_1" index="1" width="4" shape="0,14,1 10,14,1"/>
+    <lane id="E_1" index="1" width="4" length="10" shape="0,14,1 10,14,1"/>
   </edge>
   <edge id=":7" function="internal">
     <lane id=":7_0" index="0" shape="10,10 15,11"/>
@@ -147,6 +147,7 @@ class HourlyTests(unittest.TestCase):
         self.assertEqual(len(data["lanes"]), 4)
         self.assertEqual(data["markings"]["dividers"], [[[0, 12], [3, 12], [10, 12]]])
         self.assertEqual(data["markings"]["stops"], [[[10, 16], [10, 12]]])
+        self.assertEqual(data["coverage"]["lanes"][0]["length"], 10.)
 
     def test_collision_is_separate_from_ssam_events(self):
         self.prepare(self.rows)

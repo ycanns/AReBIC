@@ -329,3 +329,34 @@ pre { overflow-x: auto; color: #dafffa; background: #10333f; padding: 14px; bord
   .live { margin-top: 8px; padding-top: 9px }
   fieldset { padding-block: 10px }
 }
+
+/* The blue approach strip ends at the stop line. Amber dots are turn lamps. */
+#rseKey:before { height: 9px; background: #23699c; border-top: 2px solid #8eddff }
+#lampKey:before { width: 7px; height: 7px; border-radius: 50%; background: #ffab0a; box-shadow: 0 0 5px #ffab0a }
+#mapTools, #coverageTools, #turnTools { display: flex; flex-wrap: wrap; align-items: center; gap: 7px }
+#mapTools { justify-content: space-between; background: #132f3d; color: #d5e8ef; padding: 9px 14px; font-size: 12px; line-height: 1.5 }
+#mapTools button { border: 1px solid #42616f; padding: 5px 8px; border-radius: 6px; font-weight: 650; color: #fff }
+#coverageToggle:before { content: ""; width: 9px; height: 9px; background: #6e808b; margin-right: 6px; border-radius: 2px }
+#coverageToggle[aria-pressed=true] { background: #114b74; border-color: #448fbe }
+#coverageToggle[aria-pressed=true]:before { background: #83d8ff }
+#turnTools { margin-left: auto }
+#mapTools #turnTools button { color: #ffda93 }
+#trackedSpeed { white-space: normal }
+#requestPanel { border-top: 1px solid var(--rule); padding: 12px 16px }
+#requestPanel h2 { font-size: 15px }
+#requestPanel p, #requestScope { font-size: 12px; color: var(--muted); margin-top: 6px; line-height: 1.5; word-break: keep-all }
+.requestScroll { margin-top: 8px; overflow: auto; max-height: 200px }
+.requestScroll table { margin: 0; font-size: 13px }
+.requestScroll th, .requestScroll td { padding: 6px 5px; text-align: right; border-bottom: 1px solid #e7eeef }
+.requestScroll th { position: sticky; top: 0; background: #edf5f7; font-size: 12px }
+.requestScroll tr.selected { background: #d9f1ff }
+.requestScroll button { color: #076060; font-weight: 700; text-decoration: underline; text-underline-offset: 3px }
+.requestScroll .admitted { color: #795006; font-weight: 650 }
+@media (max-width: 650px) {
+  #mapTools { padding: 8px; font-size: 11px }
+  #mapTools div { width: 100%; gap: 6px }
+  #coverageRange, #lampSource { flex: 1 }
+  #requestPanel { padding: 12px 9px }
+  #trackedSpeed { line-height: 1.35 }
+  #trackedId { min-width: 52px }
+}

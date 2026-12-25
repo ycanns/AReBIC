@@ -31,6 +31,8 @@ def _parser():
                         help="default arebic, or fixed for regions and signal timing options")
     parser.add_argument("--improved", action="store_true",
                         help="use cooperative regional AReBIC with rolling platoon reservations (CPU)")
+    parser.add_argument("--orchestrate", action="store_true",
+                        help="request-order AReBIC using measured acceleration on all networks (CPU)")
     parser.add_argument("--guard67", choices=("off", "lanes", "warning", "queue"), default="",
                         help="67 safety study under --improved: off, lanes only, or lanes and "
                              "headway alerts. The default queue also meters v76 with signal 102")
@@ -72,6 +74,8 @@ def _parser():
 
 
 def _execute(args):
+    if args.orchestrate and (args.optimize or args.compare):
+        raise ValueError("Run --orchestrate separately from historical plan comparisons")
     if args.improved and (args.optimize or args.compare or args.mode == "fixed"):
         raise ValueError("Use --improved with regional AReBIC, or python -m arebic.upgrade to compare")
     if args.optimize and args.replications is not None:
@@ -106,10 +110,11 @@ def _execute(args):
             raise ValueError(f"Cannot read --transyt input ({error.strerror})") from error
         greens = timing.greens
         minimum = tuple(max(5, split - CLEARANCE) for split in timing.minimum_splits)
-    mode = args.mode or ("fixed" if fixed and not args.compare and not args.improved else "arebic")
+    mode = args.mode or ("fixed" if fixed and not (args.compare or args.improved or args.orchestrate)
+                         else "arebic")
     experiment = Experiment(duration=args.duration, seed=args.seed, scale=args.scale,
                             penetration=args.penetration, mode=mode, step=args.step, improved=args.improved,
-                            guard67=args.guard67,
+                            guard67=args.guard67, orchestrate=args.orchestrate,
                             threads=args.threads, backend=args.backend, network=args.network,
                             greens=greens, min_greens=minimum, ssam=args.ssam or args.ssam_only,
                             ssam_only=args.ssam_only, safety=args.safety or args.ssam or
@@ -122,6 +127,8 @@ def _execute(args):
         name = "optimize" if args.network == "single" else name + "-optimize"
     elif args.network != "single" and mode == "arebic":
         name += "-improved" if args.improved else "-arebic"
+    if args.orchestrate:
+        name += "-orchestrate"
     if batch:
         name += "-batch"
 

@@ -28,13 +28,31 @@ def version_assets():
     index = Path("docs/index.html")
     html = index.read_text(encoding="utf8")
     for name in ("style.css", "viewer.js", "demo.js", "comparison.js", "stream.js", "hour.js", "prior.js",
-                 "improved.js", "paired.js", "exits.js"):
+                 "improved.js", "paired.js", "exits.js", "requests.js", "turns.js", "indicators.js", "rse.js"):
         version = hashlib.sha256((index.parent / name).read_bytes()).hexdigest()[:12]
         pattern = '"' + re.escape(name) + r'(?:\?v=[0-9a-f]+)?"'
         html, count = re.subn(pattern, f'"{name}?v={version}"', html)
         if count != 1:
             raise ValueError(f"Expected exactly one {name} reference")
     index.write_text(html, encoding="utf8")
+
+
+def requests(root):
+    """Separate short, fully equipped runs. Never pool with archived trials."""
+    examples = {}
+    for network in ("single", "va", "district"):
+        directory = root / network
+        s = run(Experiment(network=network, orchestrate=True, safety=True, ssam=True),
+                directory, replay=True)
+        if s["collisions"] or s["teleports"]:
+            saved = Path(mkdtemp(prefix="check-", dir="runs")) / network
+            copytree(directory, saved)
+            raise RuntimeError(f"Inspect collisions or teleports in {saved}")
+        record = json.loads((directory / "replay.json").read_text(encoding="utf8"))
+        record["study"] = "requests"
+        examples[network + "_requests"] = record
+    payload = json.dumps(examples, separators=(",", ":"), allow_nan=False)
+    return "window.AREBIC_REQUESTS=" + payload + ";\n"
 
 
 def main():
@@ -81,6 +99,9 @@ def main():
                               workers=4)
         table = Path(temp) / "comparison.js"
         table.write_text(_comparison(comparison), encoding="utf8")
+        traces = Path(temp) / "requests.js"
+        traces.write_text(requests(Path(temp) / "requests"), encoding="utf8")
+        traces.replace("docs/requests.js")
         output.replace("docs/demo.js")
         table.replace("docs/comparison.js")
     version_assets()

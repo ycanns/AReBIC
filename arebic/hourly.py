@@ -25,6 +25,7 @@ from .comparison import COLUMNS, POLICIES, pool_trials, verify_region
 from .examples import version_assets
 from .ssam import export_trj, _FORMAT, _DIMENSIONS, _TIMESTEP, _VEHICLE
 from . import stops
+from .coverage import coverage
 
 BLOCK = 120  # half-second ticks
 # SUMO vehicle ID (high bit CV), first tick, length, x, y, heading/grant, speed.
@@ -197,7 +198,7 @@ def geometry(directory):
                 stops.append([[round(x + (y - b) * w / d, 2), round(y - (x - a) * w / d, 2)]
                               for w in (-half, half)])
     return dict(junctions=nodes, priority=priority, exit76=exit76, center=[(x0 + x1) / 2, (y0 + y1) / 2],
-                lanes=lanes, markings=dict(dividers=dividers, stops=stops))
+                lanes=lanes, markings=dict(dividers=dividers, stops=stops), coverage=coverage(net))
 
 
 def incidents(directory):

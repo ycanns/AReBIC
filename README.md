@@ -10,6 +10,24 @@ AReBIC 단일 교차로와 VA 도로망의 교통·안전 실험을 **Python과 
 
 재생을 누르고 차량을 클릭하면 해당 차량의 ID와 속도를 보면서 이동을 따라간다. **교차로 확대** 목록이나 지도에서 파란 원을 누르면 신호 교차로의 진입 전 정지율이 나온다. 보라색 마름모는 수정한 우선통행 교차로다. [32번](https://ycanns.github.io/AReBIC/?demo=va_arebic&junction=32) · [82번](https://ycanns.github.io/AReBIC/?demo=va_arebic&junction=82) · [335번](https://ycanns.github.io/AReBIC/?demo=va_arebic&junction=335)에서 **수정 전 충돌 장면 보기**를 펼치면 이전 8초간의 차량 움직임을 따로 재생할 수 있다. **차량 많은 곳**은 현재 시각에 반경 75 m 안의 차량이 가장 많은 신호 교차로를 찾는다. 휠·핀치·+/−로 배율을 바꾸고 지도를 드래그할 수 있다. 주행 기록은 1분 단위로 불러오며 최신 브라우저에서 재생한다.
 
+## 상류에서 시작하는 차량별 예약
+
+[단일 교차로](https://ycanns.github.io/AReBIC/?demo=single_requests) · [VA 전체망](https://ycanns.github.io/AReBIC/?demo=va_requests&junction=busy) · [VA 부분망](https://ycanns.github.io/AReBIC/?demo=district_requests&junction=busy) · [논문·코드 대조 결과](MODEL.md#통신-시작과-차량별-예약) · 시드별 검증 CSV
+
+웹 뷰어의 **AReBIC · 요청 순서**는 차량 단말기(OBU)와 노변 장치(RSE)의 통신 구간에서 시작하는 차량별 계획을 보여준다. [논문](https://doi.org/10.1016/j.ijdrr.2017.09.001)의 300 ft를 적용했다. 세 예제 모두 CV 100%, 시드 1, 120초다. 기존 1시간 비교는 아래에서 별도로 볼 수 있다.
+
+- **OBU–RSE**를 켜면 진입 차로의 통신 가능 구간이 파란색으로 표시된다. 하늘색 선이 통신 시작점이다. **구간 맞춤**으로 정지선부터 최대 91.44 m까지 볼 수 있다. 실제 관측 범위는 차로 길이와 연결 방식에 따라 달라진다.
+- **차량별 예약 순서**에는 매 스텝 요청 시각, 진로, 거리, 속도, 가감속과 진입 예정 시각이 표시된다. 차량 번호를 누르면 해당 차량을 추적한다. 선두만 진입 허가를 받을 수 있고 후속 차량도 미리 통과 시각을 계획한다.
+- **좌회전 추적** 또는 **우회전 추적**을 누르고 재생하면 방향지시등이 주황색으로 점멸한다. 기록한 SUMO 지시등이 켜지지 않은 구간은 실제 진로·차로변경 이력으로 보완한다. 기존 VA 1시간 기록의 지시등은 모두 추정이다.
+
+기존형과 협력형도 상류에서 차량별로 계획했지만 관측 가감속을 도착 예측에 사용하지 않았고 마지막 진입 차로에서만 관측했다. **요청 순서 모드**는 실측 가감속과 일대일 상류 차로 연결을 반영한다. 67번의 짧은 v75는 28.13 m에서 91.44 m로 관측 구간이 늘었다. 일부 차로는 분기나 신호 등으로 여전히 짧다. 지정 대피 경로 우대는 적용하지 않았다. 두 VA 망의 1시간 검증에서 이 모드는 기존형보다 지체가 줄었지만 협력형보다 지체가 늘었다. 기존 협력형과 그 실험 결과는 그대로 유지한다.
+
+```sh
+python -m arebic --network single --orchestrate --replay --output runs/request-single
+python -m arebic --network va --orchestrate --replay --output runs/request-va
+python -m arebic --network district --orchestrate --replay --output runs/request-district
+```
+
 ## 기존 AReBIC과 개선 AReBIC 비교
 
 [전체망 v76](https://ycanns.github.io/AReBIC/?demo=va_improved&junction=67) · [부분망 v76](https://ycanns.github.io/AReBIC/?demo=district_improved&junction=67) · [전체망 302번](https://ycanns.github.io/AReBIC/?demo=va_improved&junction=302) · [부분망 302번](https://ycanns.github.io/AReBIC/?demo=district_improved&junction=302)
@@ -149,6 +167,7 @@ python -m arebic --gui --duration 300 --penetration 0.5 --scale 0.4 --output run
 | 옵션 | 기본값 | 의미 |
 |---|---:|---|
 | `--mode` | `arebic` | 단일 교차로 기본값. VA는 기본 `fixed`, 예약 제어는 `--mode arebic` |
+| `--orchestrate` | 꺼짐 | 차량별 요청 순서와 관측 가감속 반영. 세 망에서 CPU로 실행하며 기존형과 협력형은 별도 보존 |
 | `--improved` | 꺼짐 | VA에서 개선 AReBIC 사용. 고정·최적화 신호나 Metal과 동시 사용 불가 |
 | `--duration` | 120 | 실행할 정수 초. 3,610초가 원 실험 길이 |
 | `--step` | 0.5 | 관측 간격, 0.1, 0.2, 0.5, 1.0초 중 선택 |
@@ -361,9 +380,28 @@ cmp runs/full/demand.rou.xml runs/full-fixed/demand.rou.xml
 python -m arebic.build_ssam
 python -m unittest discover -v
 node tests/check_stream.js
+node tests/check_indicators.js
 python -m arebic.examples
 ```
 
 테스트는 원본 격자, 차로 연결, 수요 보존, 예약 시간, 실제 TraCI와 SSAM 연동을 검사한다. Metal 장치나 SSAM을 사용할 수 없으면 해당 통합 테스트는 건너뛴다. Node.js로 600개 분 단위 주행 기록의 해시와 디코딩 결과를 확인한다. 마지막 명령은 SSAM을 사용해 단일 교차로 예제 5개와 600초 신호 비교표를 다시 만든다. VA 복원망 예제 4개는 [개선형 재현](#개선형-재현), 보관 예제 6개는 [한 시간 실험 재현](#한-시간-실험-재현) 절차를 따른다. GitHub Pages의 게시 원본은 `main` 브랜치의 `/docs`다.
 
 버스 우선제어는 추가 구현이 필요하다. [MODEL.md](MODEL.md)에 원본 파일별 대응, 시간과 단위 보정, 차로 선택 확률, 신호 주기 가정을 정리했다. 연동 방식은 [SUMO 공식 문서](https://sumo.dlr.de/docs/index.html)와 [Python TraCI 안내](https://sumo.dlr.de/docs/TraCI/Interfacing_TraCI_from_Python.html)를 참고한다.
+
+### 요청 순서와 통신 범위 재검증
+
+302번 보정망에서 위의 기존형과 협력형 1시간 실험을 완료한 뒤 다음 명령을 실행한다. 세 정책의 입력 XML, 체크포인트와 허가·속도 명령을 대조한다. 아래 요청 순서 모드의 장시간 검증에는 SSAM 분석이 포함되지 않는다.
+
+```sh
+LIBSUMO_AS_TRACI=quiet python -m arebic --network va --orchestrate --duration 3600 --penetration 0.5 --replications 3 --workers 3 --output runs/requests/va
+LIBSUMO_AS_TRACI=quiet python -m arebic --network district --orchestrate --duration 3600 --penetration 0.5 --replications 3 --workers 3 --output runs/requests/district
+python -m arebic.request_audit --baseline runs/va-base --improved runs/va-meter --requests runs/requests --output runs/requests.csv
+```
+
+공개 1시간 주행 기록의 방향지시등 추정 구간은 그 실행의 FCD와 도로망이 필요하다. 한 실험만 갱신할 때는 해당 경로만 지정하면 나머지 기록의 해시가 일치하는 기존 표시를 유지한다.
+
+```sh
+python -m arebic.indicators --archive runs/hour --baseline runs/va-base --improved runs/va-meter --workers 3
+python -m arebic.examples --assets-only
+node tests/check_indicators.js
+```

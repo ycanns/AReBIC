@@ -24,6 +24,8 @@ class Approach:
     cruise: float
     length: float
     connected: bool
+    acceleration: float = 0.
+    upstream: bool = False  # can request a slot, cannot open the final approach
 
 
 @dataclass(frozen=True)

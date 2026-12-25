@@ -11,11 +11,15 @@ const originalButtons = policyButtons.filter(button => button.dataset.policy !==
 const networkOf = record => record.network || "single";
 const policyOf = record => record.policy ?? record.summary.policy ?? record.mode;
 const bundled = new Map(Object.entries(window.AREBIC_DEMOS || {}));
+for (const [name, record] of Object.entries(window.AREBIC_REQUESTS || {})) bundled.set(name, record);
+const rse = window.AREBIC_RSE;
+const lamps = window.AREBIC_INDICATORS;
+let coverage = [], showCoverage = true, blinker, lastTable;
 const query = new URLSearchParams(window.location.search);
 const requestedDemo = query.get("demo");
 let initialJunction = query.get("junction");
 let lastDemo = bundled.has(requestedDemo) ? requestedDemo
-  : bundled.has("demo") ? "demo" : bundled.keys().next().value;
+  : bundled.has("single_requests") ? "single_requests" : bundled.keys().next().value;
 let demos = bundled;
 const laneWidth = 3.66;
 const stopLine = 3 * laneWidth + 6.5; // Matches the geometry in arebic/scenario.py
@@ -45,7 +49,9 @@ function valid(record, remote = false) {
   const count = n => Number.isInteger(n) && n >= 0;
   const flag = f => typeof f === "boolean" || f === 1 || f === 0;
   const car = v => list(v) && (typeof v[0] === "string" || count(v[0])) &&
-    v.slice(1, 5).every(finite) && flag(v[5]) && flag(v[6]);
+    v.slice(1, 5).every(finite) && flag(v[5]) && flag(v[6]) &&
+    (v.length === 7 || (count(v[7]) && v[7] < 8 && typeof v[8] === "string" && finite(v[9]) &&
+      (v.length === 10 || rse.validPlan(v[10]))));
   const s = record?.summary;
   return s && ["single", "va", "district"].includes(networkOf(record)) &&
     finite(record.step) && record.step > 0 && Number.isInteger(record.seed) &&
@@ -130,12 +136,27 @@ function prepareJunctions(nodes, priorityNodes) {
 function prepareMap() {
   const network = networkOf(data);
   let map = demos === bundled ? data.map : null;
-  if (demos !== bundled && network !== "single") {
+  if (!map && network !== "single") {
     const lanes = JSON.stringify(data.lanes);
     map = [window.AREBIC_IMPROVED, window.AREBIC_HOUR].map(index => index?.maps?.[network])
       .find(candidate => candidate && JSON.stringify(candidate.lanes) === lanes);
   }
   const markings = map?.markings;
+  const region = data.coverage ?? map?.coverage;
+  coverage = data.mode === "arebic" && rse.valid(region) ?
+    region.lanes.map(s => ({...s, ...lineBounds(s.points)})) : [];
+  const tools = el("coverageTools");
+  tools.hidden = !coverage.length;
+  el("coverageToggle").setAttribute("aria-pressed", showCoverage);
+  blinker = lamps.create(data);
+  const inferred = streamed() && window.AREBIC_TURNS?.[data.chunks.join(".")];
+  el("turnTools").hidden = !inferred && !data.turns;
+  el("mapTools").hidden = tools.hidden && el("turnTools").hidden;
+  el("lampSource").textContent = inferred ? "주행 경로 기반 추정" : "SUMO · 경로 보완";
+  el("turnRight").disabled = !blinker.example(1);
+  el("turnLeft").disabled = !blinker.example(2);
+  el("requestPanel").hidden = !data.orchestrate;
+  lastTable = null;
   prepareJunctions(data.junctions ?? map?.junctions, demos === bundled && map?.priority);
   roadLines = {
     lanes: data.lanes.map(lineBounds),
@@ -313,7 +334,7 @@ function goToJunction(node) {
   el("junction").value = node.id;
   showJunctionReport();
   focus = [node.x, node.y];
-  zoom = zoomFor(width < 500 ? 80 : 110);
+  zoom = zoomFor(data.orchestrate && !node.priority ? 265 : width < 500 ? 80 : 110);
   drawRoads();
 }
 
@@ -432,6 +453,12 @@ function drawRoads(repaint = true) {
     c.strokeStyle = color;
     c.stroke(close?.lanes || roadPath);
   }
+  const showRange = showCoverage && coverage.length && (single || scale > .3);
+  if (showRange) rse.draw(c, coverage, scale, close);
+  el("rseKey").hidden = !showRange;
+  el("lampKey").hidden = el("turnTools").hidden || (!single && scale < .75);
+  el("coverageRange").textContent = rse.range(coverage, selectedJunction);
+  el("fitCoverage").disabled = Boolean(selectedJunction?.priority);
   if (close) {
     c.lineCap = "butt";
     if (selectedJunction?.id === "67" && pairRecords.includes(data) && data.map.exit76?.length) {
@@ -491,7 +518,8 @@ function drawJunction(c, line) {
   c.save();
   c.translate((x - focus[0]) * scale, (focus[1] - y) * scale);
   const lane = laneWidth * scale, edge = -stopLine * scale;
-  const steps = [100, 200, 300].map(ft => [ft, edge - ft * 0.3048 * scale]);
+  const steps = showCoverage && coverage.length ?
+    [100, 200, 300].map(ft => [ft, edge - ft * 0.3048 * scale]) : [];
   for (let arm = 0; arm < 4; arm++) {
     c.save();
     c.rotate(arm * Math.PI / 2);
@@ -501,10 +529,8 @@ function drawJunction(c, line) {
     for (const x of [-2, -1, 1, 2]) line(x * lane, edge, x * lane, far, "#80939c");
     c.setLineDash([]);
     line(-3 * lane, edge, 0, edge, "#e4f1f3", Math.max(1.4, 0.6 * scale));
-    for (const [, y] of steps) {
-      c.fillStyle = "#49dbca0d";
-      c.fillRect(-3 * lane, y, 3 * lane, edge - y);
-      line(-3.5 * lane, y, 0, y, "#56d4c6", Math.max(1, scale * 0.45));
+    for (const [ft, y] of steps) {
+      if (ft !== 300) line(-3 * lane, y, 0, y, "#56d4c6", Math.max(1, scale * 0.45));
     }
     c.restore();
   }
@@ -513,7 +539,7 @@ function drawJunction(c, line) {
   c.textAlign = width < 400 ? "left" : "right";
   if (zoom > 1.2) {
     const labelX = width < 400 ? 3 * lane + 8 : -3.5 * lane - 6;
-    for (const [ft, y] of steps) c.fillText(ft + " ft", labelX, y + 4);
+    for (const [ft, y] of steps) c.fillText(ft === 300 ? "91.44 m" : ft + " ft", labelX, y + 4);
   }
   c.restore();
 }
@@ -573,6 +599,22 @@ function drawCar(c, length, w, cv, grant, tracked, bodyColor) {
   }
 }
 
+function lampText(car) {
+  const mask = blinker(car, frame);
+  return mask ? " · " + lamps.label(mask) + " 지시등" + (blinker.estimated(car, frame) ? " (추정)" : "") : "";
+}
+
+function showRequests(vehicles) {
+  if (!data.orchestrate) return;
+  const tracked = followed !== null && vehicles.find(v => v[0] === followed);
+  const junction = networkOf(data) === "single" ? "J" :
+    tracked?.[10]?.[0] ?? (selectedJunction?.priority ? null : selectedJunction?.id);
+  const key = JSON.stringify([frame, junction, followed]);
+  if (key === lastTable) return;
+  lastTable = key;
+  rse.rows(vehicles, junction, followed, id => { setPlaying(false); follow(id); });
+}
+
 function drawCars() {
   if (!data || !scale) return;
   const c = cars.getContext("2d");
@@ -594,10 +636,13 @@ function drawCars() {
       }
       el("tracking").hidden = false;
       el("trackedId").textContent = (car[5] ? "CV " : "일반 ") + car[0] + " 추적 중";
-      el("trackedSpeed").textContent = (speed * 3.6).toFixed(1) + " km/h" +
+      const plan = car[10];
+      el("trackedSpeed").textContent = (speed * 3.6).toFixed(1) + " km/h" + lampText(car) +
+        (plan ? " · " + plan[1] + " m · " + (plan[3] ? "계획 " + plan[3] + "번" : "보류") : "") +
         (car[6] && data.mode === "arebic" ? " · 진입 허가" : "");
     } else clearTracking();
   }
+  showRequests(vehicles);
   const overview = scale < 0.75 && networkOf(data) !== "single";
   const padding = 22 * (data.replay_step ?? data.step) + 8;
   const dx = width / (2 * scale) + padding, dy = height / (2 * scale) + padding;
@@ -623,9 +668,10 @@ function drawCars() {
     c.translate(px, py);
     c.rotate(angle);
     drawCar(c, length, w, cv, grant, id === followed);
+    lamps.draw(c, length, w, blinker(car, frame), clock);
     c.restore();
     targets.push([px - Math.sin(angle) * length / 2, py + Math.cos(angle) * length / 2,
-      id, speed, grant, cv, angle, w, length]);
+      id, speed, grant, cv, angle, w, length, car]);
   }
   c.font = "bold 11px ui-monospace, monospace";
   c.textAlign = "center";
@@ -1013,6 +1059,7 @@ function choices(network) {
 }
 
 function modeTitle(record) {
+  if (record.orchestrate) return "AReBIC · 요청 순서";
   if (policyOf(record) === "optimized") return "최적화 신호";
   if (policyOf(record) === "improved") return "개선 AReBIC";
   if (demos === bundled && record.study === "pair" && record.mode === "arebic") {
@@ -1022,6 +1069,7 @@ function modeTitle(record) {
 }
 
 function regionalControlText() {
+  if (data.orchestrate) return "통신 구간에 들어온 차량의 경로, 속도와 가감속을 읽어 매 스텝 진입 순서를 다시 계획합니다. 파란색은 접근 차로의 관측 범위이고 하늘색 선은 통신 시작점입니다. 짧은 도로에서는 차로가 일대일로 이어지는 구간까지 관측합니다.";
   if (policyOf(data) === "improved") {
     return "개선 AReBIC은 상충 구간의 점유 시간을 예약하고, 인접 교차로의 대기열을 고려해 진입 순서와 CV의 접근 속도를 조정합니다. 67번은 출구 v76의 차로별 여유와 이미 허가한 차량을 확인해 다음 진입을 조절합니다. 하류의 102번은 v77 대기열의 통과 순위를 높입니다. 노란 테두리는 진입 허가를 받은 차량입니다.";
   }
@@ -1346,7 +1394,7 @@ function showChoices(key) {
     " · CV " + Number((data.penetration * 100).toFixed(2)) + "% · " : "";
   const replayStep = data.replay_step ?? data.step;
   const simulation = replayStep === data.step ? "" : "계산 " + data.step + "초 · ";
-  const demand = network !== "single" && Number.isFinite(data.scale)
+  const demand = data.orchestrate ? data.duration + "초 · " : network !== "single" && Number.isFinite(data.scale)
     ? "수요 " + Number((100 * data.scale).toFixed(2)) + "% · " + (data.duration === 3600 ? "1시간 · " : "") : "";
   el("settings").textContent = prefix + demand + simulation + "기록 " + replayStep + "초 · 시드 " + data.seed;
 }
@@ -1406,12 +1454,14 @@ function load(key) {
     if (data.replay_step > data.step) {
       el("method").textContent += " 이 예제는 " + data.step + "초마다 시뮬레이션과 안전 분석에 필요한 정보를 수집하고, 웹에서는 " + data.replay_step + "초 간격으로 기록을 재생합니다.";
     }
+  } else if (data.orchestrate) {
+    el("method").textContent = "정지선 91.44 m 전부터 차량의 요청 시각, 경로, 속도와 가감속을 반영해 통과 시각을 계획합니다. 실제 허가는 30.48 m 이내 차로 선두만 받을 수 있습니다.";
   } else if (key === "optimized") {
     el("method").textContent = "여러 신호 주기와 녹색 시간 조합을 같은 수요로 시험한 뒤, 충돌과 강제 이동이 없는 후보 중 차량이 소요한 총시간이 가장 짧은 계획을 선택했습니다. 출발을 기다리거나 아직 도착하지 않은 차량의 시간도 포함합니다.";
   } else {
     el("method").textContent = fixed
       ? "고정 신호는 미리 정한 순서와 시간에 따라 차량을 보냅니다. 개별 진입 허가는 적용하지 않습니다."
-      : "AReBIC은 차량별 경로에서 같은 지점을 점유하는 시간을 예측해 진입 순서를 정합니다. 청록색 선은 정지선까지 300, 200, 100 ft가 남은 지점입니다.";
+      : "AReBIC은 차량별 경로에서 같은 지점을 점유하는 시간을 예측해 진입 순서를 정합니다. 파란 구간은 정지선 상류 91.44 m부터 시작하며 청록색 선은 200, 100 ft 지점입니다.";
   }
   el("total").textContent = s.arrived + "대";
   el("remaining").textContent = s.in_network != null ? s.in_network + "대" : "–";
@@ -1429,6 +1479,7 @@ function load(key) {
   plot();
   // Keep the same simulation time when comparing runs with different steps.
   let index = local ? 0 : Math.floor(data.frames.length / 2);
+  if (!local && data.orchestrate) index = Math.max(0, index - 1);
   if (compare) {
     index = data.frames.findIndex(f => f[0] >= time);
     if (index < 0) index = data.frames.length - 1;
@@ -1443,9 +1494,41 @@ function load(key) {
   selectFrame(index);
   clock = data.frames[frame][0];
   drawRoads();
+  if (data.orchestrate && !initialJunction && networkOf(data) !== "single" &&
+      !compare && !local) busyJunction();
   openInitialJunction();
   setPlaying(resume);
 }
+
+el("coverageToggle").onclick = () => {
+  showCoverage = !showCoverage;
+  el("coverageToggle").setAttribute("aria-pressed", showCoverage);
+  drawRoads();
+};
+el("fitCoverage").onclick = () => {
+  clearTracking();
+  showCoverage = true;
+  el("coverageToggle").setAttribute("aria-pressed", true);
+  if (!selectedJunction && networkOf(data) !== "single") busyJunction();
+  if (selectedJunction) focus = [selectedJunction.x, selectedJunction.y];
+  else if (networkOf(data) === "single") focus = [...data.center];
+  zoom = zoomFor(270);
+  drawRoads();
+};
+function showTurn(mask) {
+  const hit = blinker.example(mask, frame + 1);
+  if (!hit) return;
+  clearTracking();
+  clearJunction();
+  chooseEvent(-1);
+  selectFrame(hit.frame);
+  followed = hit.id;
+  zoom = zoomFor(54);
+  drawRoads();
+  setPlaying(false);
+}
+el("turnLeft").onclick = () => showTurn(2);
+el("turnRight").onclick = () => showTurn(1);
 
 el("retry").onclick = () => { selectFrame(frame); setPlaying(false); };
 el("oneSeed").onclick = () => { pooled = false; showPolicies(false); };
@@ -1516,7 +1599,7 @@ for (const button of networkButtons) {
   button.onclick = () => {
     const network = button.dataset.network;
     if (network !== networkOf(data)) {
-      const preferred = demos === bundled && network + "_improved";
+      const preferred = demos === bundled && network + (data.orchestrate ? "_requests" : "_improved");
       load(demos.has(preferred) ? preferred : choices(network)[0][0]);
     }
   };
@@ -1613,7 +1696,8 @@ function inspect(point) {
   if (!label.hidden) {
     label.textContent = node ? node.id + (node.priority ? "번 우선통행 교차로 확대" : "번 신호 교차로 확대")
       : (car[5] ? "CV " : "일반 ") + car[2] + " · " + (car[3] * 3.6).toFixed(1) + " km/h" +
-        (car[4] && data.mode === "arebic" ? " · 진입 허가" : "") + " · 눌러서 추적";
+        (car[4] && data.mode === "arebic" ? " · 진입 허가" : "") +
+        (car[9] ? lampText(car[9]) : "") + " · 눌러서 추적";
   }
 }
 

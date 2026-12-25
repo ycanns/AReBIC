@@ -7,3 +7,5 @@ docs/improved.js -diff linguist-generated=true
 docs/paired.js -diff linguist-generated=true
 docs/67-variants.js -diff linguist-generated=true
 docs/exits.js -diff linguist-generated=true
+docs/turns.js -diff linguist-generated=true
+docs/requests.js -diff linguist-generated=true

@@ -51,14 +51,19 @@ class Experiment:
     ssam_only: bool = False
     improved: bool = False
     guard67: str = ""  # improved default = queue, otherwise disabled
+    orchestrate: bool = False
 
     @property
     def policy(self):
+        if self.orchestrate:
+            return "orchestrate"
         if self.improved:
             return "improved"
         return "optimized" if self.selected_plan or self.regional_plan != "fixed" else self.mode
 
     def validate(self) -> None:
+        if self.orchestrate and (self.improved or self.mode != "arebic" or self.backend != "cpu"):
+            raise ValueError("--orchestrate is a separate CPU AReBIC policy, not a platoon experiment")
         if self.guard67 and (not self.improved or self.guard67 not in ("off", "lanes", "warning", "queue")):
             raise ValueError("67 safety options require improved regional AReBIC")
         if self.improved and (self.mode != "arebic" or self.network == "single" or self.backend != "cpu"):
@@ -94,10 +99,15 @@ class Experiment:
 
 
 class Controller:
-    def __init__(self, network: Network, events, scheduler: Scheduler = schedule):
+    def __init__(self, network: Network, events, scheduler: Scheduler = schedule, *, request_step=None):
         self.network = network
         self.events = events
         self.gate = Admission(scheduler)
+        self.trace = None
+        if request_step is not None:
+            from .orchestration import RequestGate
+            self.gate = RequestGate(request_step)
+            self.trace = {}
         self.first = {}
         self.stages = {}
         self.caps = {}
@@ -111,7 +121,8 @@ class Controller:
                               int(car.connected), round(car.distance, 3), round(car.speed, 3),
                               round(plan.arrival, 3) if plan else "",
                               round(plan.delay, 3) if plan else "",
-                              round(plan.speed_cap, 3) if event == "advice" else ""])
+                              round(plan.speed_cap, 3) if event == "advice" else ""] +
+                             ([round(car.acceleration, 4), car.first_seen] if self.trace is not None else []))
 
     def tick(self, now, vehicles):
         approaches = []
@@ -127,7 +138,8 @@ class Controller:
                     raise RuntimeError(f"Unreserved junction entry by {vid} at {now}s")
                 if vid in self.first:
                     car = Approach(vid, move, self.first.pop(vid), 0, data[tc.VAR_SPEED],
-                                   data[tc.VAR_ALLOWED_SPEED], length, data[tc.VAR_TYPE] == "cv")
+                                   data[tc.VAR_ALLOWED_SPEED], length, data[tc.VAR_TYPE] == "cv",
+                                   data.get(tc.VAR_ACCELERATION, 0.))
                     self.record(now, car, "checkpoint", detector=8000 + move.detector)
                     self.stages.pop(vid)
                 continue
@@ -139,10 +151,14 @@ class Controller:
             move = self.network.movements[lane, data[tc.VAR_EDGES][-1]]
             approaches.append(Approach(vid, move, self.first.setdefault(vid, now),
                                        distance, data[tc.VAR_SPEED], data[tc.VAR_ALLOWED_SPEED],
-                                       length, data[tc.VAR_TYPE] == "cv"))
+                                       length, data[tc.VAR_TYPE] == "cv", data.get(tc.VAR_ACCELERATION, 0.)))
 
         previous = set(self.gate.active)
         green, plans = self.gate.update(now, approaches, crossing)
+        if self.trace is not None:
+            from .orchestration import trace_plans
+            self.trace.clear()
+            trace_plans(self.trace, "J", approaches, plans)
         state = ["r"] * len(self.signal)
         caps = {}
         for car in approaches:
@@ -180,11 +196,13 @@ class Controller:
         return set(self.gate.active)
 
 
-def _replay_frame(vehicles, granted):
+def _replay_frame(vehicles, granted, trace=None):
     for vid, data in vehicles.items():
         x, y = data[tc.VAR_POSITION]
-        yield (vid, round(x, 2), round(y, 2), round(data[tc.VAR_ANGLE], 1),
-               round(data[tc.VAR_SPEED], 2), data[tc.VAR_TYPE] == "cv", vid in granted)
+        row = (vid, round(x, 2), round(y, 2), round(data[tc.VAR_ANGLE], 1),
+               round(data[tc.VAR_SPEED], 2), data[tc.VAR_TYPE] == "cv", vid in granted,
+               data[tc.VAR_SIGNALS] & 7, data[tc.VAR_LANE_ID], round(data[tc.VAR_ACCELERATION], 3))
+        yield row + (trace[vid],) if trace and vid in trace else row
 
 
 def _metrics(directory, stats):
@@ -293,8 +311,10 @@ def run(experiment: Experiment, directory: Path, *, gui=False, replay=False) -> 
         routes = {r.get("id"): tuple(r.get("edges").split()) for r in demand.iter("route")}
         static_routes = {v.get("id"): routes[v.get("route")] for v in demand.iter("vehicle")}
         fields.remove(tc.VAR_EDGES)
+    if replay or experiment.orchestrate:
+        fields.append(tc.VAR_ACCELERATION)
     if replay:
-        fields.extend((tc.VAR_POSITION, tc.VAR_ANGLE))
+        fields.extend((tc.VAR_POSITION, tc.VAR_ANGLE, tc.VAR_SIGNALS))
     with ExitStack() as stack:
         gpu = None
         if experiment.backend == "metal":
@@ -303,7 +323,8 @@ def run(experiment: Experiment, directory: Path, *, gui=False, replay=False) -> 
             stack.callback(gpu.close)
         events = csv.writer(stack.enter_context(
             (directory / "events.csv").open("w", newline="", encoding="utf8")))
-        events.writerow(EVENT_COLUMNS + (["junction"] if regional else []))
+        events.writerow(EVENT_COLUMNS + (["junction"] if regional else []) +
+                        (["acceleration_m_s2", "first_seen_s"] if experiment.orchestrate else []))
         # In an hour-long run the compressed FCD is also the trajectory
         # source for the web player. SUMO does not store reservation status.
         grants = None
@@ -311,14 +332,11 @@ def run(experiment: Experiment, directory: Path, *, gui=False, replay=False) -> 
             grants = stack.enter_context((directory / "grants.csv").open("w", encoding="utf8"))
         if replay:
             stream = stack.enter_context((directory / "replay.json").open("w", encoding="utf8"))
-            header = dict(asdict(experiment), center=network.center, lanes=network.lanes)
-            if regional:
-                header.update(policy=experiment.policy, greens=None, min_greens=None)
-            stream.write(json.dumps(header, separators=(",", ":"))[:-1] + ',"frames":[')
         _, version = traci.start(command, numRetries=5)
         try:
             traci.simulation.subscribe(sim_fields)
             control = None
+            request_step = experiment.step if experiment.orchestrate else None
             if experiment.mode == "arebic":
                 if experiment.improved:
                     from .cooperative import CooperativeController
@@ -326,9 +344,22 @@ def run(experiment: Experiment, directory: Path, *, gui=False, replay=False) -> 
                                                     experiment.guard67 or "queue")
                 elif regional:
                     from .va_control import RegionalController
-                    control = RegionalController(directory / "network.net.xml", events, gpu or schedule)
+                    control = RegionalController(directory / "network.net.xml", events, gpu or schedule,
+                                                 request_step=request_step)
                 else:
-                    control = Controller(network, events, gpu or schedule)
+                    control = Controller(network, events, gpu or schedule, request_step=request_step)
+            if replay:
+                from .coverage import coverage
+                from .indicators import turn_masks
+                path = directory / "network.net.xml"
+                header = dict(asdict(experiment), center=network.center, lanes=network.lanes,
+                              turns=turn_masks(path))
+                if control:
+                    extra = control.upstream.links if regional and experiment.orchestrate else None
+                    header["coverage"] = coverage(path, extensions=extra)
+                if regional:
+                    header.update(policy=experiment.policy, greens=None, min_greens=None)
+                stream.write(json.dumps(header, separators=(",", ":"))[:-1] + ',"frames":[')
             for step in range(round(experiment.duration / experiment.step)):
                 traci.simulationStep()
                 sim = traci.simulation.getSubscriptionResults()
@@ -348,7 +379,8 @@ def run(experiment: Experiment, directory: Path, *, gui=False, replay=False) -> 
                     if grants is not None:
                         grants.write(",".join(sorted(granted)) + "\n")
                     if replay:
-                        frame = [now, stats["arrived"], list(_replay_frame(vehicles, granted))]
+                        frame = [now, stats["arrived"], list(_replay_frame(
+                            vehicles, granted, control.trace if experiment.orchestrate else None))]
                         if step:
                             stream.write(",")
                         stream.write(json.dumps(frame, separators=(",", ":")))
