@@ -92,6 +92,20 @@ class ReplayTests(unittest.TestCase):
             version = hashlib.sha256((docs / asset).read_bytes()).hexdigest()[:12]
             self.assertIn(f'"{asset}?v={version}"', html, asset)
 
+    def test_readme_rounds_exposure_rates_only_once(self):
+        readme = (Path(__file__).parents[1] / "README.md").read_text(encoding="utf8").splitlines()
+        for key, record in self.regional.items():
+            row = record["pooled"]
+            network = {"va": "전체망", "district": "부분망"}[record["network"]]
+            label = {"fixed": "고정 신호", "optimized": "최적화 신호", "arebic": "AReBIC"}[row["policy"]]
+            cells = [network, label]
+            cells.extend(format(row[c], ",") for c in ("requested", "not_departed", "in_network", "arrived"))
+            cells.extend([format(row["total_delay_s"] / row["requested"], ",.2f"),
+                          format(row["ssam_conflicts"], ","),
+                          format(1000 * row["ssam_conflicts"] / row["vehicle_km"], ".2f"),
+                          str(row["collisions"]), str(row["teleports"])])
+            self.assertTrue("| " + " | ".join(cells) + " |" in readme, key)
+
     def test_replays_and_safety_navigation(self):
         records = load("demo.js", "AREBIC_DEMOS")
         records.update(self.regional)
