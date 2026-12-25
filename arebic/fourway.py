@@ -8,10 +8,10 @@ import math
 from multiprocessing import get_context
 from pathlib import Path
 import re
-from tempfile import TemporaryDirectory
 import xml.etree.ElementTree as ET
 
 from . import exits, paired, request_audit, stops
+from .public_tables import staged_export
 
 
 POLICIES = ("arebic", "improved", "orchestrate", "hybrid")
@@ -173,15 +173,10 @@ def analyze(baseline, improved, requests, hybrid, *, workers=1):
 
 
 def publish(report, output):
-    output = Path(output)
-    output.mkdir(exist_ok=True, parents=True)
     data = json.dumps(report, allow_nan=False, separators=(",", ":"))
-    with TemporaryDirectory(dir=output) as tmp:
-        stage = Path(tmp)
+    with staged_export(output, "fourway.js") as stage:
         stops.save(report["runs"], stage / "fourway.csv")
         (stage / "fourway.js").write_text("window.AREBIC_FOURWAY=" + data + ";\n", encoding="utf8")
-        for path in stage.iterdir():
-            path.replace(output / path.name)
 
 
 def _simulate(spec):

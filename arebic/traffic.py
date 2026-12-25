@@ -40,7 +40,9 @@ class Traffic:
         self.lane_km = round(math.fsum(lengths) / 1000, 8)
 
     def observe(self, vehicle, lane, first, last=None):
+        """Return the junction entered on this sample, if any."""
         old = self.previous.get(vehicle)
+        entered = None
         if old is None:
             self.entries.append(first)
         elif old[0] + 1 == first:
@@ -50,7 +52,9 @@ class Traffic:
             node = old[1]
             if node is not None and self.exits.get(lane) == node:
                 self.junctions[node].append(first)
+                entered = node
         self.previous[vehicle] = (first if last is None else last, self.approaches.get(lane))
+        return entered
 
     def result(self):
         return dict(lane_km=self.lane_km, entries=sorted(self.entries),

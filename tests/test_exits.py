@@ -1,9 +1,9 @@
 """Cross-check controller pairing, pooled exposure and actual playback samples."""
-import csv
 from pathlib import Path
 import unittest
 
 from arebic import exits, hourly
+from tests.local_tables import table
 
 
 class ExitStudyTests(unittest.TestCase):
@@ -33,17 +33,20 @@ class ExitStudyTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 exits._validate(row, dict(obs, **kw), history, history)
 
+    def test_local_export_matches_public_controllers(self):
+        docs = Path(__file__).parents[1] / "docs"
+        public = hourly.manifest(docs, "exits.js", "AREBIC_EXITS")["rows"]
+        exported = table("exits.csv")
+        self.assertEqual(len(public), len(exported))
+        for row, values in zip(public, exported):
+            self.assertEqual(values, {k: "" if v is None else str(v) for k, v in row.items()
+                                      if k not in ("q76", "slow76")})
+
     def test_public_controllers_on_matched_inputs(self):
         docs = Path(__file__).parents[1] / "docs"
         public = hourly.manifest(docs, "exits.js", "AREBIC_EXITS")["rows"]
         paired = hourly.manifest(docs, "paired.js", "AREBIC_PAIRED")["rows"]
-        with (docs / "exits.csv").open(encoding="utf8", newline="") as f:
-            table = list(csv.DictReader(f))
-        self.assertEqual(len(table), 24)
-        self.assertEqual(len(public), len(table))
-        for row, values in zip(public, table):
-            self.assertEqual(values, {k: "" if v is None else str(v) for k, v in row.items()
-                                      if k not in ("q76", "slow76")})
+        self.assertEqual(len(public), 24)
         lookup = {(r["network"], r["seed"], r["variant"]): r for r in public}
         self.assertEqual(len(lookup), len(public))
         for n in ("va", "district"):

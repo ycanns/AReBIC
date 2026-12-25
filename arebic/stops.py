@@ -11,6 +11,11 @@ from pathlib import Path
 import xml.etree.ElementTree as ET
 from xml.parsers import expat
 
+if __package__:
+    from .public_tables import table_path
+else:
+    from public_tables import table_path
+
 RADIUS_M = 30.48
 HALT_M_S = 0.1
 FIELDS = ("entries", "stopped", "rolling", "pending", "pending_stopped",
@@ -111,7 +116,7 @@ def report(directory):
 
 
 def save(rows, path):
-    with path.open("w", encoding="utf8", newline="") as stream:
+    with table_path(path).open("w", encoding="utf8", newline="") as stream:
         writer = csv.DictWriter(stream, fieldnames=rows[0].keys(), lineterminator="\n")
         writer.writeheader()
         writer.writerows(rows)

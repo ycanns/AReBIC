@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<title>OD 버블 및 공개 화면 검사</title>
+<!-- Serve the repository on localhost and open /tests/check_od.html. -->
+<pre id="result">검사 중</pre>
+<iframe title="주행 뷰어" width="1280" height="910"></iframe>
+<script>
+"use strict";
+const player = document.querySelector("iframe"), result = document.querySelector("pre");
+const check = (ok, message) => { if (!ok) throw new Error(message); };
+player.onload = async () => {
+  const win = player.contentWindow, doc = player.contentDocument;
+  const el = id => doc.getElementById(id), text = id => el(id).textContent;
+  const totals = () => ["odDue", "odOut", "odIn"].map(text).join(" ");
+  const counts = () => [...el("odTables").querySelectorAll("tbody")].map(b => b.rows.length).join();
+  function input(id, value) {
+    el(id).value = value;
+    el(id).dispatchEvent(new Event(id === "timeline" ? "input" : "change"));
+  }
+  async function ready() {
+    for (let i = 0; i < 400; i++) {
+      if (el("buffer").hidden) return;
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+    throw new Error("기록 불러오기 시간 초과");
+  }
+  const map = el("cars");
+  function press(kind) {
+    const r = map.getBoundingClientRect();
+    for (let y = 4; y < r.height; y += 8) for (let x = 4; x < r.width; x += 8) {
+      // Stay inside the target even when browser coordinates are rounded.
+      const at = (dx, dy) => win.hitTest({x:x + dx - map.clientWidth / 2,
+        y:y + dy - map.clientHeight / 2}, false).endpoint;
+      const hit = at(0, 0);
+      if (!hit || at(-2, -2) !== hit || at(2, 2) !== hit) continue;
+      check(hit.kind === kind, "버블 종류");
+      map.setPointerCapture = () => {};
+      for (const type of ["down", "up"]) {
+        map.dispatchEvent(new PointerEvent("pointer" + type, {pointerId:1, pointerType:"mouse",
+          clientX:r.left + x, clientY:r.top + y}));
+      }
+      delete map.setPointerCapture;
+      check(!el("odTip").hidden && text("odName").includes(hit.id), "버블 선택 " + hit.id + " " + text("odName"));
+      el("odClose").click();
+      check(el("odTip").hidden, "지점 닫기");
+      return;
+    }
+    throw new Error("버블 없음 " + kind);
+  }
+  try {
+    await ready();
+    check(!doc.querySelector('[download],a[href*=".csv"]'), "별도 파일 링크");
+    check(totals() === "8,583대 8,249대 3,712대" && counts() === "49,50", "전체망 1,800초");
+    for (const kind of ["O", "D"]) {
+      input("odMode", kind);
+      press(kind);
+    }
+    input("odMode", "off");
+    check(el("odKey").hidden, "버블 숨기기");
+    el("odFit").click();
+    check(el("odMode").value === "both" && !el("odKey").hidden, "전체 보기");
+    el("odToggle").click();
+    const first = el("odTables").querySelector("tbody button");
+    first.click();
+    check(!el("odTip").hidden && text("odName").includes(first.textContent) &&
+          first.closest("tr").classList.contains("chosen"), "지점 확대");
+    el("rewind").click();
+    await ready();
+    check(text("odIn") === "0대" && text("odDue") !== "8,583대", "시간 역행");
+    win.load("district_improved");
+    await ready();
+    input("timeline", 7199);
+    await ready();
+    check(totals() === "6,494대 5,182대 3,770대" && counts() === "10,10", "부분망 3,600초");
+    const top = el("odTables").querySelector("tbody tr");
+    check([...top.cells].map(c => c.textContent).join("|") === "v32|2,371|2,371|1,243|1,128", "v32 대기");
+    for (const width of [940, 392, 320]) {
+      player.width = width;
+      win.drawRoads();
+      for (const id of ["odTools", "odTables", "odKey"]) {
+        check(el(id).scrollWidth <= el(id).clientWidth, id + " 너비 " + width);
+      }
+    }
+    win.load("single_requests");
+    await ready();
+    input("timeline", 159);
+    check(totals() === "91대 90대 14대" && counts() === "4,4", "단일 교차로 80초");
+    result.textContent = "PASS";
+  } catch (error) {
+    result.textContent = "FAIL " + error;
+    throw error;
+  }
+};
+player.src = "../docs/index.html?demo=va_improved&t=1800&od=both";
+</script>
+</html>

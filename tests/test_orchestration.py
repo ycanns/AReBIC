@@ -12,6 +12,7 @@ from arebic.hourly import manifest
 from arebic.network import Movement
 from arebic.orchestration import arrival_time, ordered, RequestGate
 from arebic.simulation import Experiment, run
+from tests.local_tables import table
 
 
 def vehicle(vid, lane, distance, first, **values):
@@ -129,23 +130,36 @@ class RequestOrderTests(unittest.TestCase):
             self.assertGreater(granted, 0)
             self.assertGreater(upstream, 0)
 
+    @staticmethod
+    def request_trials():
+        report = manifest(Path(__file__).parents[1] / "docs", "fourway.js", "AREBIC_FOURWAY")
+        return [row for row in report["runs"] if row["policy"] != "hybrid"]
+
+    def test_local_request_export_matches_full_hour(self):
+        exported = table("requests.csv")
+        self.assertEqual(len(exported), 18)
+        for source, trial in zip(exported, self.request_trials()):
+            for field, value in source.items():
+                if field == "scale":
+                    self.assertEqual(float(value), trial[field])
+                else:
+                    self.assertEqual(value, str(trial[field]), field)
+
     def test_matched_audit_of_full_hour_requests(self):
-        with (Path(__file__).parents[1] / "docs" / "requests.csv").open() as f:
-            rows = list(csv.DictReader(f))
+        rows = self.request_trials()
         self.assertEqual(len(rows), 18)
         for n in ("va", "district"):
-            for seed in ("1", "2", "3"):
+            for seed in (1, 2, 3):
                 group = [r for r in rows if r["network"] == n and r["seed"] == seed]
                 self.assertEqual([r["policy"] for r in group], ["arebic", "improved", "orchestrate"])
                 self.assertEqual(len({r["demand_sha256"] for r in group}), 1)
                 for r in group:
-                    self.assertGreater(int(r["far_advice"]), 0)
-                    self.assertLessEqual(float(r["max_advice_m"]), 91.44)
+                    self.assertGreater(r["far_advice"], 0)
+                    self.assertLessEqual(r["max_advice_m"], 91.44)
                     limit = 38 if r["policy"] == "improved" else 30.48
-                    self.assertLessEqual(float(r["max_grant_m"]), limit)
-                    self.assertEqual(int(r["requested"]), sum(int(r[k]) for k in
-                                     ["arrived", "in_network", "not_departed"]))
+                    self.assertLessEqual(r["max_grant_m"], limit)
+                    self.assertEqual(r["requested"], r["arrived"] + r["in_network"] + r["not_departed"])
                     if r["policy"] == "orchestrate":
-                        self.assertGreater(int(r["j67_v75_far"]), 0)
+                        self.assertGreater(r["j67_v75_far"], 0)
                     else:
-                        self.assertEqual(int(r["j67_v75_far"]), 0)
+                        self.assertEqual(r["j67_v75_far"], 0)

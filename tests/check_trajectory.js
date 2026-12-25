@@ -47,8 +47,8 @@ async function main() {
   assert.equal(updates.length, 7);
   assert.deepEqual(updates[0].map(p => p[0]), Array.from({length:120}, (_, i) => 240 + i));
   const trip = updates.at(-1);
-  assert.deepEqual(trip[0], [6, 1303, 1571.6]);
-  assert.deepEqual(trip.at(-1), [828, 1576.8, 4974.4]);
+  assert.deepEqual(trip[0].slice(0, 3), [6, 1303, 1571.6]);
+  assert.deepEqual(trip.at(-1).slice(0, 3), [828, 1576.8, 4974.4]);
   assert.equal(trip.length, 823);
   for (const [i, points] of updates.entries()) {
     assert(points[0][0] <= 359 && points.at(-1)[0] >= 359);
@@ -69,7 +69,7 @@ async function main() {
     if (t === 5 || t === 829) assert.equal(car, undefined);
     else {
       const point = trip[t - 6], prev = trip[t - 7];
-      assert.deepEqual(point, [t, car[1], car[2]]);
+      assert.deepEqual(point, [t, car[1], car[2], car[4]]);
       if (prev && point[1] === prev[1] && point[2] === prev[2]) ++stops;
     }
   }
@@ -90,7 +90,7 @@ async function main() {
   assert.equal(reads.length, before + 2);
   let other;
   await trajectory(pair, "v1", 359, points => { other = points; });
-  assert.deepEqual(other.at(-1), [785, 1573, 4976.1]);
+  assert.deepEqual(other.at(-1).slice(0, 3), [785, 1573, 4976.1]);
   assert.notDeepEqual(other, trip);
   assert(archive.frames.every(row => row[2] === null));
 

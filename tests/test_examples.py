@@ -1,12 +1,12 @@
 """Check that the bundled interactive examples match their SUMO and SSAM data."""
 
-import csv
 from collections import Counter
 import hashlib
 import json
 from pathlib import Path
 import unittest
 from arebic.va_plans import PLANS, EXTRA_PLANS
+from tests.local_tables import table
 
 
 def load(name, variable):
@@ -23,10 +23,6 @@ class ReplayTests(unittest.TestCase):
         cls.hour = load("hour.js", "AREBIC_HOUR")
         cls.regional = {k: {**data["summary"], **data} for k, data in cls.hour["records"].items()}
 
-    def table(self, name):
-        with (Path(__file__).parents[1] / "docs" / name).open(encoding="utf8", newline="") as stream:
-            return list(csv.DictReader(stream))
-
     def test_public_viewer_links(self):
         readme = (Path(__file__).parents[1] / "README.md").read_text(encoding="utf8")
         site = "https://ycanns.github.io/AReBIC/"
@@ -34,13 +30,13 @@ class ReplayTests(unittest.TestCase):
         self.assertIn(f"[**주행 기록 비교하기**]({site}?demo=va_arebic)", readme)
         self.assertIn(f"[**VA 부분망 비교**]({site}?demo=district_arebic)", readme)
 
-    def test_downloads_match_each_seed_and_first_replay(self):
+    def test_local_exports_match_each_seed_and_first_replay(self):
         records = self.regional
         collisions = Counter((e["network"], e["seed"], e["policy"])
-                             for e in self.table("collisions.csv"))
+                             for e in table("collisions.csv"))
         for network in ("va", "district"):
-            rows = self.table(f"{network}-trials.csv")
-            plans = self.table(f"{network}-signals.csv")
+            rows = table(f"{network}-trials.csv")
+            plans = table(f"{network}-signals.csv")
             self.assertEqual(len(rows), 9)
             self.assertEqual({p["network"] for p in plans}, {network})
             self.assertEqual({p["seed"] for p in plans}, {"1", "2", "3"})
@@ -84,17 +80,15 @@ class ReplayTests(unittest.TestCase):
                 for name in ("requested", "in_network", "arrived", "not_departed", "total_delay_s",
                              "vehicle_km", "ssam_conflicts", "collisions", "teleports"):
                     self.assertAlmostEqual(pooled[name], sum(float(r[name]) for r in runs), places=5)
-                self.assertEqual(pooled["ssam_per_1000_vehicle_km"],
-                                 round(pooled["ssam_conflicts"] * 1000 / pooled["vehicle_km"], 3))
-                self.assertEqual(pooled["delay_per_request_s"],
-                                 round(pooled["total_delay_s"] / pooled["requested"], 3))
 
     def test_page_loads_matching_versions(self):
         docs = Path(__file__).parents[1] / "docs"
         html = (docs / "index.html").read_text(encoding="utf8")
         for asset in ("style.css", "viewer.js", "demo.js", "comparison.js", "hour.js", "stream.js", "prior.js",
                       "improved.js", "paired.js", "exits.js", "requests.js", "rse.js", "turns.js",
-                      "indicators.js", "traffic.js", "traffic-data.js"):
+                      "indicators.js", "traffic.js", "traffic-data.js",
+                      "vehicle-events.js", "vehicle-data.js", "vehicle-profile.js", "od-data.js", "od.js",
+                      "od-map.js"):
             version = hashlib.sha256((docs / asset).read_bytes()).hexdigest()[:12]
             self.assertIn(f'"{asset}?v={version}"', html, asset)
 
@@ -158,16 +152,28 @@ class ReplayTests(unittest.TestCase):
                 s = r["summary"]
                 self.assertEqual(s["policy"], r["policy"])
                 self.assertEqual(bool(s["grants"]), r["policy"] == "arebic")
-                self.assertEqual(s["ssam_per_1000_vehicle_km"],
-                                 round(1000 * len(r["conflicts"]) / s["vehicle_km"], 3))
-                self.assertEqual(s["delay_per_request_s"], round(s["total_delay_s"] / s["requested"], 3))
+                self.assertEqual(r["pooled"]["requested"], 3 * s["requested"])
+                for row in (s, r["pooled"]):
+                    self.assertEqual(row["requested"], row["not_departed"] + row["departed"])
+                    self.assertEqual(row["departed"], row["in_network"] + row["arrived"])
+                    self.assertEqual(row["ssam_per_1000_vehicle_km"],
+                                     round(1000 * row["ssam_conflicts"] / row["vehicle_km"], 3))
+                    self.assertEqual(row["delay_per_request_s"],
+                                     round(row["total_delay_s"] / row["requested"], 3))
+                for incident in r["incidents"]:
+                    self.assertNotIn(incident["lane"].split("_")[0], {":32", ":82", ":335"})
+                self.assertEqual(set(r["stops"]), {j["id"] for j in geometry["junctions"]})
+                for site in r["stops"].values():
+                    self.assertEqual(site["entries"], site["stopped"] + site["rolling"])
+                    self.assertLessEqual(site["pending_stopped"], site["pending"])
+                    self.assertLessEqual(site["last_entry_s"], s["duration"])
 
     def test_signal_stops_and_playback_use_same_observations(self):
         for network in ("va", "district"):
-            records = self.table(network + "-stops.csv")
+            records = table(network + "-stops.csv")
             signals = {j["id"] for j in self.hour["maps"][network]["junctions"]}
             self.assertEqual(len(records), len(signals) * 9)
-            for trial in self.table(network + "-trials.csv"):
+            for trial in table(network + "-trials.csv"):
                 policy = trial["policy"]
                 rows = [r for r in records if r["seed"] == trial["seed"] and r["policy"] == policy]
                 self.assertCountEqual([r["junction"] for r in rows], signals)
@@ -183,7 +189,7 @@ class ReplayTests(unittest.TestCase):
                         self.assertEqual({k: float(r[k]) for k in item}, item)
 
     def test_priority_sites_have_no_remaining_collisions_in_published_trials(self):
-        for event in self.table("collisions.csv"):
+        for event in table("collisions.csv"):
             if event["network"] == "va":
                 self.assertNotIn(event["lane"].split("_")[0], {":32", ":82", ":335"})
 
@@ -207,9 +213,9 @@ class ReplayTests(unittest.TestCase):
             self.assertEqual(poses[a][1:3], [clip["x"], clip["y"]])
 
     def test_archived_and_current_comparisons_have_identical_demand(self):
-        trials = self.table("va-trials.csv")
-        old = self.table("va-stops-before.csv")
-        frozen = self.table("va-prior-plan.csv")
+        trials = table("va-trials.csv")
+        old = table("va-stops-before.csv")
+        frozen = table("va-prior-plan.csv")
         self.assertEqual((len(old), len(frozen)), (153, 3))
         for row in frozen:
             self.assertEqual(row["regional_plan"], "demand-8")
@@ -223,7 +229,7 @@ class ReplayTests(unittest.TestCase):
                                   if r["seed"] == seed}), 1)
 
     def test_va_diagnostic_evidence(self):
-        rows = self.table("va-audit.csv")
+        rows = table("va-audit.csv")
         self.assertEqual(Counter(r["stage"] for r in rows),
                          {"after": 9, "before": 9, "geometry_only": 1})
         for row in rows:
@@ -232,7 +238,7 @@ class ReplayTests(unittest.TestCase):
                 continue
             counts = sum(int(row[k]) for k in ("rear_end", "crossing", "lane_change"))
             self.assertEqual(int(row["ssam_conflicts"]), counts)
-        for r in self.table("va-trials.csv"):
+        for r in table("va-trials.csv"):
             (match,) = (a for a in rows if a["stage"] == "after" and a["seed"] == r["seed"]
                         and a["policy"] == r["policy"])
             for k in ("arrived", "total_delay_s", "vehicle_km", "collisions", "teleports",

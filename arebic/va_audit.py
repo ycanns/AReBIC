@@ -7,6 +7,11 @@ import json
 from pathlib import Path
 from statistics import median
 
+if __package__:
+    from .public_tables import table_path
+else:
+    from public_tables import table_path
+
 
 def grants(directory):
     """Summarize first permits after the 100 ft checkpoint, independently of FCD stops."""
@@ -74,7 +79,7 @@ def main():
     args = parser.parse_args()
     rows = audit(args.before, args.after, args.geometry_only)
     fields = list(next(r for r in rows if r["policy"] == "arebic"))
-    with args.output.open("w", newline="", encoding="utf8") as f:
+    with table_path(args.output).open("w", newline="", encoding="utf8") as f:
         writer = csv.DictWriter(f, fieldnames=fields, lineterminator="\n")
         writer.writeheader()
         writer.writerows(rows)

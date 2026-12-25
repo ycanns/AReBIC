@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<title>차량별 그래프와 지도 이동 검사</title>
+<!-- Serve the repository on localhost and open /tests/check_profile.html. -->
+<pre id="result">검사 중</pre>
+<iframe title="주행 뷰어" width="1280" height="910"></iframe>
+<script>
+"use strict";
+const player = document.querySelector("iframe"), output = document.querySelector("pre");
+const check = (ok, message) => { if (!ok) throw new Error(message); };
+player.onload = async () => {
+  const win = player.contentWindow, doc = player.contentDocument;
+  const el = id => doc.getElementById(id), text = id => el(id).textContent;
+  const buttons = () => [...doc.querySelectorAll("#visitEvents button")];
+  const times = () => buttons().map(b => b.textContent).join("/");
+  const marks = () => [...doc.querySelectorAll("#vehiclePlot line[data-event]")];
+  function input(id, value) {
+    el(id).value = value;
+    el(id).dispatchEvent(new Event(id === "timeline" ? "input" : "change"));
+  }
+  async function waitFor(test) {
+    for (let i = 0; i < 400; i++) {
+      if (test()) return;
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+    throw new Error("시간 초과 " + text("routeStatus") + " " + text("time"));
+  }
+  const plot = el("vehiclePlot"), map = el("cars");
+  function drag(dx, dy) {
+    const r = map.getBoundingClientRect();
+    // Synthetic pointers have no native capture token. Exercise the actual
+    // down/move/up handlers, then synchronously flush their deferred redraw.
+    map.setPointerCapture = () => {};
+    for (const [type, x, y] of [["down", 0, 0], ["move", dx, dy], ["up", dx, dy]]) {
+      map.dispatchEvent(new PointerEvent("pointer" + type, {pointerId: 1, pointerType: "mouse",
+        clientX: r.left + r.width / 2 + x, clientY: r.top + r.height / 2 + y}));
+    }
+    delete map.setPointerCapture;
+    win.drawRoads();
+  }
+  try {
+    check(text("vehicleName") === "v35" && times() === "74초/79초/81.5초", "검지·허가·진입 시각");
+    check(text("sampleSpeed") === "43.0" && text("sampleAcceleration") === "-0.02", "SUMO 속도와 가감속도");
+    check(marks().map(m => m.dataset.frame).join() === "147,157,162", "실제 표식 위치");
+    const span = Number(plot.getAttribute("aria-valuemax")) - Number(plot.getAttribute("aria-valuemin"));
+    el("visitZoom").click();
+    check(Number(plot.getAttribute("aria-valuemax")) - Number(plot.getAttribute("aria-valuemin")) < span,
+          "교차로 시간축 확대");
+    for (const button of buttons()) {
+      button.click();
+      check(text("time") + "초" === button.textContent && plot.getAttribute("aria-valuenow") === text("time"),
+            "이벤트 시각 이동");
+    }
+    plot.dispatchEvent(new KeyboardEvent("keydown", {key:"ArrowLeft"}));
+    check(text("time") === "81", "그래프 방향키 이동");
+    input("timeline", 159);
+    el("out").click();
+    drag(48, 25);
+    check(win.hitTest({x:48, y:25}, false).car?.[2] === "v35", "드래그 반영");
+    check(!el("routeKey").hidden && !el("vehiclePanel").hidden &&
+          text("fitRoute") === "차량 따라가기" && times() === "74초/79초/81.5초", "이동 후 궤적과 그래프");
+    input("timeline", 160);
+    check(text("vehicleName") === "v35" && text("sampleTime").includes("80.5"), "자유 이동 중 시각 갱신");
+    el("fitRoute").click();
+    check(win.hitTest({x:0, y:0}, false).car?.[2] === "v35", "차량으로 복귀");
+    el("fitRoute").click();
+    drag(-15, 6);
+    el("fit").click();
+    drag(20, -12);
+    check(!el("routeKey").hidden && !el("vehiclePanel").hidden, "전체 축척에서도 선택 유지");
+    input("timeline", 0);
+    check(text("sampleSpeed") === "–" && text("fitRoute") === "첫 시점으로", "기록 밖의 차량 상태");
+    el("fitRoute").click();
+    check(text("sampleSpeed") !== "–", "차량 기록 시작점 복귀");
+    for (const width of [1420, 940, 392, 320]) {
+      player.width = width;
+      await waitFor(() => el("wideProfile").hidden === (width <= 945));
+      check(el("vehiclePanel").scrollWidth <= el("vehiclePanel").clientWidth, "그래프 너비 " + width);
+    }
+    el("unfollow").click();
+    check(el("vehiclePanel").hidden && el("routeKey").hidden, "추적 해제");
+    input("example", "district_hybrid");
+    input("timeline", 159);
+    win.follow("v19");
+    check(times() === "99.5초/109.5초/120초" && !marks().some(m => m.dataset.event === "2"), "재허가와 미진입");
+    input("example", "district_archive");
+    input("timeline", 359);
+    await waitFor(() => el("buffer").hidden);
+    win.follow("v1");
+    await waitFor(() => el("routeStatus").hidden && marks().length === 9);
+    check(text("sampleAcceleration") === "-0.60" && text("profileSource").includes("계산"), "장시간 속도 차분");
+    check(el("vehicleVisit").options.length === 3, "교차로 3곳");
+    input("vehicleVisit", 0);
+    await waitFor(() => el("buffer").hidden);
+    check(times() === "48.5초/53초/55.5초" && text("time") === "48.5", "분 경계를 넘어 첫 교차로로 이동");
+    input("timeline", 360);
+    await waitFor(() => el("buffer").hidden);
+    check(!el("vehiclePanel").hidden && marks().length === 9, "분 경계 이동 후 그래프 유지");
+    doc.querySelector('[data-network="single"]').click();
+    input("example", "unequipped");
+    input("timeline", 159);
+    win.follow("v28");
+    check(text("visitEvents").includes("최초 검지") && !text("visitEvents").includes("통신 시작"), "일반 차량 검지");
+    input("example", "fixed");
+    win.follow("v28");
+    check(times() === "113초" && marks().length === 1 && marks()[0].dataset.event === "2", "고정 신호");
+    output.textContent = "PASS";
+  } catch (error) {
+    output.textContent = "FAIL " + error;
+    throw error;
+  }
+};
+player.src = "../docs/index.html?demo=district_requests&junction=320&t=80&vehicle=v35";
+</script>
+</html>

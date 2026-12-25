@@ -10,6 +10,7 @@ from tempfile import TemporaryDirectory
 
 from . import hourly, paired, stops
 from .examples import version_assets
+from .public_tables import publish_files
 from .simulation import Experiment, run
 
 
@@ -81,7 +82,7 @@ def publish(before, after, report, visits, docs=Path("docs")):
         fields = ("network", "seed", "policy", "time", "type", "lane", "first", "second",
                   "first_m_s", "second_m_s", "x", "y")
         hourly._table(stage / "paired-collisions.csv", fields, events)
-        # Preserve the original improved-only download address.
+        # Keep the improved-only subset for local comparisons.
         hourly._table(stage / "improved-collisions.csv",
                       fields, (e for e in events if e["policy"] == "improved"))
         data = dict(maps=maps, records=records)
@@ -90,9 +91,7 @@ def publish(before, after, report, visits, docs=Path("docs")):
         keep = base | hourly.track_names(data)
         for track in (stage / "tracks").iterdir():
             track.replace(docs / "tracks" / track.name)
-        for path in stage.iterdir():
-            if path.is_file():
-                path.replace(docs / path.name)
+        publish_files(stage, docs, "paired.js", "improved.js")
         version_assets()
         for path in (docs / "tracks").glob("*.js"):
             if path.name not in keep and len(path.stem) == 20 and all(c in "0123456789abcdef" for c in path.stem):

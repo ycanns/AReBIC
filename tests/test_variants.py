@@ -1,7 +1,6 @@
 """Validate four controller variants and independently counted lane changes."""
 
 from collections import Counter
-import csv
 import gzip
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -9,6 +8,7 @@ import unittest
 from unittest.mock import patch
 
 from arebic import hourly, variants
+from tests.local_tables import table, table_path
 
 
 class VariantTests(unittest.TestCase):
@@ -52,25 +52,20 @@ class VariantTests(unittest.TestCase):
             variants.export(Path(folder), [row], audited, [])
             self.assertEqual(len(list(Path(folder).glob("*.csv"))), 4)
 
-    def test_all_published_seeds_and_exposure_denominators(self):
-        def read(name):
-            file = Path(__file__).parents[1] / "docs" / name
-            with file.open(encoding="utf8", newline="") as f:
-                return list(csv.DictReader(f))
-
+    def test_all_local_seeds_and_exposure_denominators(self):
         def key(row):
             return row["network"], row["seed"], row["variant"]
 
-        rows = read("67-variants.csv")
+        rows = table("67-variants.csv")
         self.assertEqual(len(rows), 32)
         groups = {key(row): row for row in rows}
         self.assertEqual(len(groups), len(rows))
-        rear = Counter(map(key, read("67-rear.csv")))
-        crash = Counter(map(key, read("67-variant-collisions.csv")))
-        lanes = {key(row): row for row in read("67-lanes.csv")}
+        rear = Counter(map(key, table("67-rear.csv")))
+        crash = Counter(map(key, table("67-variant-collisions.csv")))
+        lanes = {key(row): row for row in table("67-lanes.csv")}
         self.assertEqual(len(lanes), 24)
-        public = hourly.manifest(Path(__file__).parents[1] / "docs",
-                                 "67-variants.js", "AREBIC_VARIANTS")
+        script = table_path("67-variants.js")
+        public = hourly.manifest(script.parent, script.name, "AREBIC_VARIANTS")
         display = {(row["network"], str(row["seed"]), row["variant"]): row for row in public}
         self.assertEqual(len(public), len(groups))
         self.assertEqual(display.keys(), groups.keys())

@@ -17,11 +17,11 @@ from hashlib import sha256
 import json
 import math
 from pathlib import Path
-from tempfile import TemporaryDirectory
 import xml.etree.ElementTree as ET
 
 from . import stops
 from .assessment import _read_conflicts
+from .public_tables import staged_export
 
 
 NETWORKS = {"va": 17071, "district": 6494}
@@ -298,18 +298,13 @@ def analyze(before, after, *, cached_stops=False):
 
 
 def publish(report, observations, output, *, write_json=False):
-    output = Path(output)
-    output.mkdir(parents=True, exist_ok=True)
     data = json.dumps(report, separators=(",", ":"), allow_nan=False)
-    with TemporaryDirectory(dir=output) as tmp:
-        stage = Path(tmp)
+    with staged_export(output, "paired.js") as stage:
         stops.save(report["rows"], stage / "paired.csv")
         stops.save(observations, stage / "paired-stops.csv")
         (stage / "paired.js").write_text("window.AREBIC_PAIRED=" + data + ";\n", encoding="utf8")
         if write_json:
             (stage / "paired.json").write_text(data + "\n", encoding="utf8")
-        for path in stage.iterdir():
-            path.replace(output / path.name)
 
 
 def main():

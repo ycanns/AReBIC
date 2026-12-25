@@ -91,7 +91,7 @@ canvas { position: absolute; width: 100%; height: 100%; inset: 0 }
 .exitAxis { display: flex; justify-content: space-between; margin-top: 3px; color: var(--muted); font-size: 11px }
 #junction302 details { margin-top: 8px; padding-top: 8px; border-top: 1px solid #d3e3df }
 #junction302 p { margin: 6px 0; font-size: 12px }
-#junction302 a, #exitStudy a, .studyArchive a { font-size: 13px; color: var(--teal); font-weight: 650; text-decoration: underline; text-underline-offset: 3px }
+#junction302 a { font-size: 13px; color: var(--teal); font-weight: 650; text-decoration: underline; text-underline-offset: 3px }
 #priorClip { margin-top: 9px; padding-top: 0; border: 0 }
 #priorClip summary { width: fit-content }
 #priorClip p { margin-top: 6px; color: var(--muted); font-size: 12px }
@@ -178,8 +178,6 @@ dd { font-weight: 650; font-size: 15px }
 .policyHeading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px }
 #policyComparison p { color: var(--muted); margin-top: 10px; font-size: 13px; line-height: 1.6; word-break: keep-all }
 #policyComparison #matchedDemand { margin-top: 4px; color: var(--teal); font-weight: 600 }
-#downloads, .pairDownloads { display: flex; flex-wrap: wrap; gap: 8px 16px; font-size: 13px }
-#downloads a, .pairDownloads a { font-weight: 650; color: var(--teal); text-decoration: underline; text-underline-offset: 3px }
 .resultTools { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; font-size: 13px; margin-top: 14px }
 #samples { display: flex; border-radius: 8px; border: 1px solid #becfcd; overflow: hidden }
 #samples button { font-size: 13px; font-weight: 650; color: var(--muted); padding: 8px 12px; outline-offset: -3px }
@@ -207,7 +205,6 @@ dd { font-weight: 650; font-size: 15px }
 #pairReview .policyTables caption { font-size: 15px; color: var(--teal); margin-bottom: 4px }
 #pairReview .policyTables th:first-child { width: 40% }
 #pairReview .policyTables .chosen { background-color: #e3f5f0 }
-.pairDownloads { margin-top: 12px }
 #exitStudy { margin-top: 20px; padding-block: 20px 16px; border-block: 1px solid #cfdfdc }
 #exitStudy th { word-break: keep-all }
 #exitStudy .policyTables th:first-child { width: 38% }
@@ -406,4 +403,95 @@ pre { overflow-x: auto; color: #dafffa; background: #10333f; padding: 14px; bord
   .requestScroll { --row: 30px }
   #trackedSpeed { line-height: 1.35 }
   #trackedId { min-width: 52px }
+}
+
+/* A selected vehicle has its own timeline. Keep panning independent of
+   the height of the inspection panel and the live reservation table. */
+.dashboard:has(#vehiclePanel:not([hidden])) .player { align-self: start }
+#vehiclePanel { padding: 17px 18px; color: #142f39; font-size: 12px; min-width: 0 }
+.player > #vehiclePanel { border-top: 1px solid var(--rule) }
+.vehicleHeading, .sampleHeading, #sampleValues, #visitTools { display: flex; align-items: center; justify-content: space-between; gap: 8px }
+#vehicleTitle { justify-content: start; gap: 6px; min-width: 0; white-space: nowrap }
+#vehicleName { text-overflow: ellipsis; overflow: hidden; color: #075f68 }
+#wideProfile, #visitZoom { padding: 6px 8px; font-size: 12px; border: 1px solid #c5d9da; background: #f8fbfb; color: #135c64; white-space: nowrap; border-radius: 6px; font-weight: 600 }
+#visitZoom[aria-pressed=true] { color: white; background: #146b69 }
+.sampleHeading { margin-top: 6px; color: var(--muted) }
+#sampleTime { font-weight: 650; color: #244652 }
+#sampleValues { justify-content: start; margin: 12px 0 6px; gap: 0; color: var(--muted); font-size: 11px }
+#sampleValues div { min-width: 0; width: 50% }
+#sampleValues div + div { padding-left: 14px; border-left: 1px solid var(--rule) }
+#sampleValues b { font-size: 22px; letter-spacing: -.03em; margin-right: 2px }
+#sampleValues div:before { content: ""; display: inline-block; width: 13px; height: 3px; border-radius: 2px; margin-right: 4px; vertical-align: middle; background: #00796f }
+#sampleValues div + div:before { background: #355ca6 }
+#sampleSpeed { color: #00796f }
+#sampleAcceleration { color: #355ca6 }
+#vehiclePlot { width: 100%; height: 222px; display: block; cursor: crosshair; touch-action: pan-y }
+#vehiclePlot text { fill: #526a72; font-size: 11px }
+#vehiclePlot [data-series], #vehiclePlot circle { pointer-events: none }
+#visitTools { margin: 12px 0 }
+#vehicleVisit { flex: 1; min-width: 0; font-size: 12px; text-overflow: ellipsis; padding: 7px }
+#vehicleVisit:disabled { opacity: 1; cursor: auto; appearance: none; color: #314d56 }
+#visitEvents { display: flex; border-block: 1px solid var(--rule); padding: 10px 0; gap: 3px; color: var(--muted); text-align: center; justify-content: center; margin: 9px 0 }
+#visitEvents div { flex: 1; min-width: 0 }
+#visitEvents div + div { border-left: 1px solid var(--rule) }
+#visitEvents span { display: block; font-weight: 650; font-size: 12px }
+#visitEvents button, #visitEvents small { display: block; font-size: 13px; padding: 5px 2px; margin-inline: auto; font-weight: 650; color: #152e38 }
+#visitEvents button { text-decoration: underline; text-underline-offset: 3px; text-decoration-color: #a6babb }
+#visitEvents small { font-size: 12px; color: var(--muted); font-weight: 500 }
+#vehiclePanel p { color: var(--muted); line-height: 1.5; font-size: 11px; word-break: keep-all }
+@media (max-width: 650px) {
+  #vehiclePanel { padding: 12px }
+  #visitEvents button { min-height: 32px }
+}
+
+/* Origin and destination bubbles share a single area scale. */
+#odTools, .odControls, .odTotals, #odKey, #odTip div { display: flex; align-items: center; gap: 8px }
+#odTools { padding: 9px 16px; background: #f7fafa; border-top: 1px solid var(--rule); font-size: 12px; flex-wrap: wrap; gap: 8px 12px }
+#odTools label { color: #143944; font-weight: 700; font-size: 13px }
+#odTools button, #odMode { border-radius: 6px; font-weight: 650; color: #164b55; padding: 7px 9px; font-size: 12px }
+#odMode { color: #173b44; background: #e6eff1 }
+#odTools button { border: 1px solid #c9dadd; background: white }
+#odTools button[aria-expanded=true] { background: #0d605b; color: white }
+.odTotals { margin-left: auto; gap: 14px; color: var(--muted) }
+.odTotals b { color: #142f39; margin-left: 2px }
+.odOrigin:before, .odDestination:before { content: ""; display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 4px; background: #e78214 }
+.odDestination:before { background: #129bd1 }
+#odKey { color: #e0ebf1; background: #102a37; padding: 9px 16px; gap: 8px 16px; font-size: 12px; flex-wrap: wrap }
+#odKey span { display: flex; align-items: center; gap: 6px }
+#odKey span:before { content: ""; width: 10px; height: 10px; border: 1px dashed #e0ebf1; border-radius: 50% }
+#odKey span:nth-child(2):before { border-style: solid; background: #5c7785 }
+#odKey span:nth-child(3):before { background: #e0ebf1; border-style: solid }
+#odKey small { margin-left: auto; font-size: 11px; color: #afc8d2 }
+#odTip { position: absolute; width: 214px; background: #071d28f7; color: white; padding: 8px 11px; border-radius: 9px; border: 1px solid var(--od-color); font-size: 12px; pointer-events: none }
+#odTip div { color: var(--od-color); justify-content: space-between; height: 21px }
+#odTip b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+#odTip span { display: block; line-height: 1.8 }
+#odRemainder { color: #b5cdd5 }
+#odClose { display: none; font-size: 20px; width: 28px; height: 28px; color: white; pointer-events: auto }
+#odTip.pinned #odClose { display: block }
+#odList { padding: 4px 14px 12px }
+#odTables { display: grid; grid-template-columns: repeat(2,minmax(0, 1fr)); gap: 18px }
+.odScroll { max-height: 216px; overflow: auto; scrollbar-gutter: stable; --bar-color: #f7dbb2 }
+.odScroll + div { --bar-color: #c8eef8 }
+.odScroll table { font-size: 12px; margin: 0; min-width: 260px }
+.odScroll caption { padding: 6px 0; text-align: left; color: #183f4a; font-weight: 700 }
+.odScroll thead th { position: sticky; top: 0; background: #edf3f5; font-size: 11px }
+.odScroll td, .odScroll th { padding: 5px 4px; line-height: 18px; border-bottom: 1px solid #e5eeee }
+.odScroll td:nth-child(4) { font-weight: 650; background: linear-gradient(to right, var(--bar-color) var(--share), transparent var(--share)) }
+.odScroll button { color: #075f68; text-decoration: underline; text-underline-offset: 3px; max-width: 80px; overflow-wrap: anywhere; white-space: normal }
+.odScroll tr.chosen, .odScroll tbody tr:hover { background: #ebf6f4 }
+#odNote { margin-top: 8px; color: var(--muted); font-size: 12px; line-height: 1.5; word-break: keep-all }
+@media (min-width:946px) and (max-width:1180px), (max-width:730px) {
+  #odTools { padding-inline: 9px; gap: 7px }
+  .odControls { gap: 5px }
+  #odTools button, #odMode { padding: 6px; font-size: 11px }
+  #odToggle { margin-left: auto }
+  .odTotals { order: 3; width: 100%; justify-content: space-between; gap: 3px; font-size: 11px }
+  #odKey { font-size: 11px; gap: 6px 11px; padding: 8px 10px }
+}
+@media (max-width:650px) {
+  #odKey small { margin-left: 0; width: 100% }
+  #odTables { grid-template-columns: minmax(0, 1fr); gap: 9px }
+  #odList { padding-inline: 8px }
+  .odScroll { max-height: 158px }
 }

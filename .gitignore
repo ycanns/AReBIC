@@ -10,3 +10,7 @@ dist/
 runs/
 .DS_Store
 .env
+# Standalone analysis exports are local only.
+/docs/*.csv
+/docs/*.json
+/docs/67-variants.js

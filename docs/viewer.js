@@ -32,6 +32,17 @@ let targets = [], drag, redraw, followed = null;
 let focus, bounds, roadPath, maxZoom, fitScale, roadLines, detail;
 let junctions = [], signals = [], markers = [], selectedJunction = null;
 let traffic, junctionCounts, route;
+const profile = window.AREBIC_PROFILE.create(i => {
+  chooseEvent(-1);
+  selectFrame(i);
+  setPlaying(false);
+});
+const od = window.AREBIC_OD_MAP.create(() => zoomAt(0), point => {
+  if (route) route.view = "free";
+  focus = [point.x, point.y];
+  zoom = zoomFor(260);
+  drawRoads();
+}, () => drawRoads());
 const priorityChanges = new Map([
   ["32", "우측 분기 연결부를 두 차로 폭인 7 m만큼 오른쪽으로 옮겨 도로망 변환 중 생긴 교차를 없앴습니다."],
   ["82", "두 분기 경로가 아직 갈라지지 않은 교차로 내부 직진 차로에서만 승용차의 오른쪽 차로 변경을 제한했습니다."],
@@ -318,6 +329,7 @@ function showSiteTools() {
 function clearTracking() {
   followed = null;
   route = null;
+  profile.clear();
   el("routeKey").hidden = true;
   el("tracking").hidden = true;
   el("vehicle").hidden = true;
@@ -336,7 +348,7 @@ function zoomFor(metres) {
 }
 
 function goToJunction(node) {
-  clearTracking();
+  if (route) route.view = "free";
   chooseEvent(-1);
   selectedJunction = node;
   el("junction").value = node.id;
@@ -389,16 +401,13 @@ function openInitialView() {
 
 function zoomAt(factor, x = 0, y = 0) {
   if (!data || !scale) return;
-  if (route) {
-    route.fit = false;
-    x = y = 0;
-  }
   const next = Math.max(1, Math.min(maxZoom, zoom * factor));
+  if (route && (route.view !== "follow" || next === 1 || x || y)) route.view = "free";
   // Keep the location under the cursor fixed while zooming.
   const delta = (1 - zoom / next) / scale;
   focus = [focus[0] + x * delta, focus[1] - y * delta];
   zoom = next;
-  if (zoom === 1 || x || y) clearTracking();
+  if (zoom === 1) focus = [...bounds.center];
   drawRoads();
 }
 
@@ -417,7 +426,7 @@ function drawRoads(repaint = true) {
   const {left, right, bottom, top} = bounds;
   fitScale = 0.91 * Math.min(width / Math.max(right - left, 1), height / Math.max(top - bottom, 1));
   maxZoom = Math.max(1, Math.min(width, height) / (30 * fitScale));
-  if (route?.fit && route.bounds) {
+  if (route?.view === "fit" && route.bounds) {
     const b = route.bounds;
     focus = [(b.left + b.right) / 2, (b.bottom + b.top) / 2];
     zoom = Math.max(1, Math.min(width * .79 / Math.max(45, b.right - b.left),
@@ -425,7 +434,7 @@ function drawRoads(repaint = true) {
   }
   zoom = Math.min(maxZoom, zoom);
   scale = fitScale * zoom;
-  if (zoom === 1) focus = [...bounds.center];
+  if (zoom === 1 && route?.view !== "free") focus = [...bounds.center];
   focus[0] = Math.max(left, Math.min(right, focus[0]));
   focus[1] = Math.max(bottom, Math.min(top, focus[1]));
   // Keep the selected junction's report while inspecting its lanes.
@@ -515,6 +524,7 @@ function drawRoads(repaint = true) {
   }
   el("junctionKey").hidden = !markers.some(marker => !marker.node.priority);
   el("priorityKey").hidden = !markers.some(marker => marker.node.priority);
+  od.position(width, height, scale, focus, markers);
   c.font = "11px ui-monospace, monospace";
   if (single) drawJunction(c, line);
   const x = 20 - width / 2, y = height / 2 - 20;
@@ -525,8 +535,9 @@ function drawRoads(repaint = true) {
   c.fillText(metres >= 1000 ? metres / 1000 + " km" : metres + " m", x, y - 8);
   line(x, y, x + step, y, c.fillStyle, 2);
   for (const offset of [0, step]) line(x + offset, y, x + offset, y - 5, c.fillStyle);
-  el("fit").disabled = el("out").disabled = zoom === 1;
-  cars.classList.toggle("overview", zoom === 1);
+  el("out").disabled = zoom === 1;
+  el("fit").disabled = zoom === 1 && route?.view !== "free";
+  cars.classList.toggle("overview", zoom === 1 && !route);
   el("in").disabled = zoom === maxZoom;
   if (repaint !== false) drawCars();
 }
@@ -587,14 +598,15 @@ function follow(id) {
 // Follow the same continuous portion of a recorded trip in either direction.
 // Never draw a straight line across a missing observation or a teleport.
 function localRoute(car) {
-  const points = [[frame, car[1], car[2]]];
+  const point = (i, v) => [i, v[1], v[2], v[4], v[9]];
+  const points = [point(frame, car)];
   for (const direction of [-1, 1]) {
     let last = car;
     for (let i = frame + direction; data.frames[i]; i += direction) {
       const next = data.frames[i][2].find(v => v[0] === car[0]);
       const gap = Math.abs(data.frames[i][0] - data.frames[i - direction][0]);
       if (!next || Math.hypot(next[1] - last[1], next[2] - last[2]) > 24 * gap) break;
-      points.push([i, next[1], next[2]]);
+      points.push(point(i, next));
       last = next;
     }
     if (direction < 0) points.reverse();
@@ -603,15 +615,16 @@ function localRoute(car) {
 }
 
 function startRoute(car) {
-  const trip = {points: [], anchor: frame, loading: streamed(), fit: route?.fit ?? false};
+  const trip = {points: [], anchor: frame, loading: streamed(), view: route?.view ?? "follow"};
   route = trip;
+  profile.select(data, streamed(), car, frame);
   const status = el("routeStatus");
   const current = () => route === trip;
   const accept = points => {
     if (!current()) return;
     trip.points = points;
     trip.bounds = points.length ? lineBounds(points.map(p => [p[1], p[2]])) : null;
-    el("fitRoute").disabled = points.length < 2;
+    profile.samples(points);
   };
   el("fitRoute").disabled = true;
   status.hidden = !trip.loading;
@@ -623,7 +636,7 @@ function startRoute(car) {
   window.AREBIC_STREAM.trajectory(data, car[0], frame, points => {
     if (!current()) return;
     accept(points);
-    if (trip.fit) drawRoads();
+    if (trip.view === "fit") drawRoads();
     else drawCars();
   }, current).then(() => {
     if (!current()) return;
@@ -640,14 +653,25 @@ function startRoute(car) {
 function drawRoute(c, car, x, y) {
   const coversFrame = route?.points.length && frame >= route.points[0][0] &&
     frame <= route.points[route.points.length - 1][0];
-  if (!route || (!coversFrame && route.anchor !== frame &&
-      (!route.loading || Math.abs(frame - route.anchor) > data.block))) startRoute(car);
+  if (car && (!route || (!coversFrame && route.anchor !== frame &&
+      (!route.loading || Math.abs(frame - route.anchor) > data.block)))) startRoute(car);
   el("routeKey").hidden = false;
-  el("fitRoute").textContent = route.fit ? "차량 따라가기" : "경로 전체 보기";
+  profile.update(frame);
   const points = route.points;
+  el("fitRoute").disabled = !points.length;
   if (!points.length) return;
-  const i = frame - points[0][0];
-  if (i < 0 || i >= points.length) return;
+  const at = frame - points[0][0];
+  const i = Math.max(0, Math.min(points.length - 1, at));
+  if (!car) {
+    // Keep the full recorded segment available when time moves past it.
+    // Its endpoint anchors the line only. Never draw a phantom vehicle.
+    x = points[i][1];
+    y = points[i][2];
+    el("fitRoute").textContent = at < 0 ? "첫 시점으로" : "마지막 시점으로";
+  } else {
+    el("fitRoute").textContent = route.view === "follow" ? "경로 전체 보기" : "차량 따라가기";
+    if (i !== at) return;
+  }
   c.save();
   c.lineJoin = c.lineCap = "round";
   const weight = Math.min(5, Math.max(2.6, .68 * scale));
@@ -671,8 +695,13 @@ function drawRoute(c, car, x, y) {
 
 el("fitRoute").onclick = () => {
   if (!route?.bounds) return;
-  route.fit = !route.fit;
-  if (!route.fit) zoom = zoomFor(85);
+  const first = route.points[0][0], last = route.points[route.points.length - 1][0];
+  if (frame < first || frame > last) {
+    route.view = "follow";
+    selectFrame(frame < first ? first : last);
+    setPlaying(false);
+  } else route.view = route.view === "follow" ? "fit" : "follow";
+  if (route.view === "follow") zoom = zoomFor(85);
   drawRoads();
 };
 
@@ -755,17 +784,23 @@ function drawCars() {
     if (car) {
       const [x, y, angle, speed] = position(car, fraction);
       const centre = [x - Math.sin(angle) * 2.38, y - Math.cos(angle) * 2.38];
-      if (!route?.fit && Math.hypot(centre[0] - focus[0], centre[1] - focus[1]) * scale > 0.3) {
+      if ((!route || route.view === "follow") && Math.hypot(centre[0] - focus[0], centre[1] - focus[1]) * scale > 0.3) {
         focus = centre;
         drawRoads(false);
       }
       drawRoute(c, car, x, y);
       el("tracking").hidden = false;
-      el("trackedId").textContent = (car[5] ? "CV " : "일반 ") + car[0] + " 추적 중";
+      el("trackedId").textContent = (car[5] ? "CV " : "일반 ") + car[0] +
+        (route.view === "follow" ? " 추적 중" : " 선택");
       const plan = car[10];
       el("trackedSpeed").textContent = (speed * 3.6).toFixed(1) + " km/h" + lampText(car) +
         (plan ? " · " + plan[1] + " m · " + (plan[3] ? "계획 " + plan[3] + "번" : "보류") : "") +
         (car[6] && data.mode === "arebic" ? " · 진입 허가" : "");
+    } else if (route) {
+      drawRoute(c, null);
+      el("tracking").hidden = false;
+      el("trackedId").textContent = followed + " 선택";
+      el("trackedSpeed").textContent = "현재 시각에 차량 기록 없음";
     } else clearTracking();
   }
   showRequests(vehicles);
@@ -835,6 +870,7 @@ function drawCars() {
       c.stroke();
     }
   }
+  od.draw(c);
   drawConflicts(c);
   const hit = data.incidents?.[Number(el("incident").value)];
   if (streamed() && hit && clock >= hit.time - 3 && clock <= hit.time + 2) {
@@ -1055,6 +1091,7 @@ function selectFrame(i, scrubbing = false) {
   frame = i;
   updateQueue();
   updateTraffic();
+  od.update(i);
   if (streamed()) window.AREBIC_STREAM?.hydrate?.(data, i);
   const row = data.frames[i];
   const [time, count, vehicles] = row;
@@ -1624,6 +1661,8 @@ function load(key, initial = false) {
   const time = compare && data.frames[frame][0];
   data = record;
   traffic = window.AREBIC_TRAFFIC.prepare(data, streamed());
+  const odMode = initial ? query.get("od") : null;
+  od.prepare(data, streamed(), odMode);
   const fixed = data.mode === "fixed", s = data.summary;
   const seconds = value => value === null ? "–" : value.toFixed(1) + "초";
   el("error").hidden = true;
@@ -1679,13 +1718,14 @@ function load(key, initial = false) {
   if (!compare) {
     focus = [...data.center];
     zoom = networkOf(data) === "single" ? 2.6 : 1;
+    if (odMode && odMode !== "off") zoom = 1;
     const factor = Number(query.get("zoom"));
     if (initial && networkOf(data) === "single" && Number.isFinite(factor) && factor > 1) zoom *= factor;
   }
   selectFrame(index);
   clock = data.frames[frame][0];
   drawRoads();
-  if (hasRequestPlans(data) && !initialJunction && networkOf(data) !== "single" &&
+  if (hasRequestPlans(data) && !initialJunction && !odMode && networkOf(data) !== "single" &&
       !compare && !local) busyJunction();
   openInitialView();
   setPlaying(resume);
@@ -1697,7 +1737,7 @@ el("coverageToggle").onclick = () => {
   drawRoads();
 };
 el("fitCoverage").onclick = () => {
-  clearTracking();
+  if (route) route.view = "free";
   showCoverage = true;
   el("coverageToggle").setAttribute("aria-pressed", true);
   if (!selectedJunction && networkOf(data) !== "single") busyJunction();
@@ -1816,8 +1856,9 @@ el("file").onchange = async event => {
   openRecord(record, file.name);
 };
 function pan(dx, dy) {
-  if (!data || zoom === 1) return;
-  clearTracking();
+  if (!data || (zoom === 1 && !route)) return;
+  // Map gestures change the camera, not the selected trip or its history.
+  if (route) route.view = "free";
   focus[0] -= dx / scale;
   focus[1] += dy / scale;
   if (!redraw) redraw = requestAnimationFrame(() => {
@@ -1851,6 +1892,8 @@ function mapPoint(event) {
 }
 
 function hitTest({x, y}, touch) {
+  const endpoint = od.hit({x, y}, touch);
+  if (endpoint) return {endpoint};
   let nearest = touch ? 18 : scale >= 0.25 ? 13 : 8;
   let node;
   for (const marker of markers) {
@@ -1882,9 +1925,10 @@ function hitTest({x, y}, touch) {
 }
 
 function inspect(point) {
-  const {node, car} = hitTest(point, false);
+  const {node, car, endpoint} = hitTest(point, false);
+  od.inspect(endpoint);
   const label = el("vehicle");
-  cars.classList.toggle("target", Boolean(node || car));
+  cars.classList.toggle("target", Boolean(node || car || endpoint));
   label.hidden = followed !== null || (!node && !car);
   if (!label.hidden) {
     label.textContent = node ? node.id + (node.priority ? "번 우선통행 교차로 확대" : "번 신호 교차로 확대")
@@ -1924,19 +1968,18 @@ cars.onpointermove = event => {
 };
 cars.onpointerup = event => {
   if (!pointers.delete(event.pointerId) || !drag) return;
-  const {node, car} = drag;
+  const {node, car, endpoint} = drag;
   drag = null;
-  if (node) goToJunction(node);
+  if (endpoint) od.pin(endpoint);
+  else if (node) goToJunction(node);
   else if (car && car[2] !== followed) follow(car[2]);
-  else {
-    clearTracking();
-    drawCars();
-  }
+  else if (car && route?.view === "free") el("fitRoute").click();
 };
 cars.onpointercancel = cars.onlostpointercapture = event => {
   if (pointers.delete(event.pointerId)) drag = null;
 };
 cars.onpointerleave = () => {
+  od.inspect(null);
   el("vehicle").hidden = true;
   cars.classList.remove("target");
 };

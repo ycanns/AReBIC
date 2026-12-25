@@ -9,6 +9,7 @@ import unittest
 from unittest.mock import patch
 
 from arebic import fourway, hourly, paired, request_audit
+from tests.local_tables import table
 
 
 class FourWayTests(unittest.TestCase):
@@ -172,35 +173,37 @@ class FourWayTests(unittest.TestCase):
 
 
 class PublishedStudyTests(unittest.TestCase):
+    def test_local_export_matches_fourway_runs(self):
+        docs = Path(__file__).resolve().parents[1] / "docs"
+        report = hourly.manifest(docs, "fourway.js", "AREBIC_FOURWAY")
+        rows = table("fourway.csv")
+        self.assertEqual(len(rows), 24)
+        for raw, trial in zip(rows, report["runs"]):
+            self.assertEqual(raw, {k: "" if v is None else str(v) for k, v in trial.items()})
+
     def test_complete_matrix_matches_references_and_weighted_totals(self):
         docs = Path(__file__).resolve().parents[1] / "docs"
         report = hourly.manifest(docs, "fourway.js", "AREBIC_FOURWAY")
-        with (docs / "fourway.csv").open(newline="", encoding="utf8") as f:
-            rows = list(csv.DictReader(f))
-        self.assertEqual(len(rows), 24)
         self.assertEqual(len(report["runs"]), 24)
         self.assertEqual(len(report["pooled"]), 8)
-        for raw, trial in zip(rows, report["runs"]):
-            self.assertEqual(raw, {k: "" if v is None else str(v) for k, v in trial.items()})
+        for trial in report["runs"]:
             self.assertEqual(trial["requested"], trial["not_departed"] + trial["in_network"] + trial["arrived"])
             self.assertEqual(trial["ssam_conflicts"], sum(trial[k] for k in ("rear_end", "crossing", "lane_change")))
             self.assertEqual((trial["duration"], trial["step"], trial["scale"], trial["penetration"],
                               trial["ttc_limit_s"], trial["pet_limit_s"]), (3600, .5, 1, .5, 1.5, 5.))
-        for name in ("paired.csv", "requests.csv"):
-            with (docs / name).open(newline="", encoding="utf8") as f:
-                for ref in csv.DictReader(f):
-                    if ref["seed"] == "pooled":
-                        pooled, = (r for r in report["pooled"]
-                                   if all(ref[k] == r[k] for k in ("network", "policy")))
-                        for k in ("arrived", "ssam_conflicts", "total_delay_s", "vehicle_km"):
-                            self.assertAlmostEqual(pooled[k], float(ref[k]), places=5)
-                        continue
-                    same = [r for r in rows if all(ref[k] == r[k] for k in ("network", "seed", "policy"))]
-                    self.assertEqual(len(same), 1)
-                    for k in ("demand_sha256", "requested", "arrived", "not_departed", "in_network",
-                              "collisions", "teleports", "total_delay_s", "ssam_conflicts", "vehicle_km"):
-                        if k in ref:
-                            self.assertEqual(same[0][k], ref[k])
+        # Compare the two common policies using the published manifests
+        # even when no raw seed-level exports are installed.
+        for ref in hourly.manifest(docs, "paired.js", "AREBIC_PAIRED")["rows"]:
+            if ref["seed"] == "pooled":
+                pooled, = (r for r in report["pooled"]
+                           if all(ref[k] == r[k] for k in ("network", "policy")))
+                for k in ("arrived", "ssam_conflicts", "total_delay_s", "vehicle_km"):
+                    self.assertAlmostEqual(pooled[k], ref[k], places=5)
+                continue
+            same, = (r for r in report["runs"] if all(ref[k] == r[k] for k in ("network", "seed", "policy")))
+            for k in ("demand_sha256", "requested", "arrived", "not_departed", "in_network",
+                      "collisions", "teleports", "total_delay_s", "ssam_conflicts", "vehicle_km"):
+                self.assertEqual(same[k], ref[k])
         for network in paired.NETWORKS:
             for seed in paired.SEEDS:
                 trials = [r for r in report["runs"] if r["network"] == network and r["seed"] == seed]

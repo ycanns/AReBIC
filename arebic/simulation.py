@@ -7,7 +7,7 @@ import math
 import shutil
 import sys
 import xml.etree.ElementTree as ET
-from collections import Counter
+from collections import Counter, defaultdict
 from contextlib import ExitStack
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -215,6 +215,29 @@ def _replay_frame(vehicles, granted, trace=None):
         yield row + (trace[vid],) if trace and vid in trace else row
 
 
+def _replay_events(log, by_vehicle, experiment):
+    """Merge real grants and legacy detections with observations and lane entries.
+
+    Event tuples are (zero-based frame, signal ID, kind). The grant bit in a
+    frame includes rear clearance and may span two junctions, so use the
+    controller's grant rows, including any re-grants, instead of rising edges.
+    """
+    log.seek(0)
+    for row in csv.DictReader(log):
+        if row["event"] == "grant":
+            kind = 1
+        elif (not experiment.upstream_requests and row["event"] == "checkpoint" and
+              CHECKPOINTS[0][1] < int(row["detector"]) < CHECKPOINTS[1][1]):
+            kind = 0
+        else:
+            continue
+        frame = round(float(row["time_s"]) / experiment.step) - 1
+        by_vehicle[row["vehicle"]].append((frame, row.get("junction", "J"), kind))
+    for events in by_vehicle.values():
+        events.sort(key=lambda e: (e[0], e[2], e[1]))
+    return by_vehicle
+
+
 def _metrics(directory, stats):
     trips = ET.parse(directory / "tripinfo.xml").findall("tripinfo")
     if len(trips) != stats["arrived"]:
@@ -331,8 +354,9 @@ def run(experiment: Experiment, directory: Path, *, gui=False, replay=False) -> 
             from .metal import MetalScheduler
             gpu = MetalScheduler()
             stack.callback(gpu.close)
-        events = csv.writer(stack.enter_context(
-            (directory / "events.csv").open("w", newline="", encoding="utf8")))
+        event_log = stack.enter_context(
+            (directory / "events.csv").open("w+" if replay else "w", newline="", encoding="utf8"))
+        events = csv.writer(event_log)
         events.writerow(EVENT_COLUMNS + (["junction"] if regional else []) +
                         (["acceleration_m_s2", "first_seen_s"] if experiment.upstream_requests else []) +
                         (["plan_rank", "priority_basis", "queue_shift_s"] if experiment.hybrid else []))
@@ -361,10 +385,14 @@ def run(experiment: Experiment, directory: Path, *, gui=False, replay=False) -> 
                     control = Controller(network, events, gpu or schedule, request_step=request_step)
             if replay:
                 from .coverage import coverage
+                from .endpoints import endpoints
                 from .indicators import turn_masks
                 from .traffic import Traffic
                 path = directory / "network.net.xml"
                 traffic = Traffic(path)
+                signals = {signal.attrib["id"] for signal in ET.parse(path).findall("tlLogic")}
+                by_vehicle = defaultdict(list)
+                departures = {}
                 header = dict(asdict(experiment), center=network.center, lanes=network.lanes,
                               turns=turn_masks(path))
                 if control:
@@ -373,7 +401,8 @@ def run(experiment: Experiment, directory: Path, *, gui=False, replay=False) -> 
                 if regional:
                     header.update(policy=experiment.policy, greens=None, min_greens=None)
                 stream.write(json.dumps(header, separators=(",", ":"))[:-1] + ',"frames":[')
-            for step in range(round(experiment.duration / experiment.step)):
+            frame_count = round(experiment.duration / experiment.step)
+            for step in range(frame_count):
                 traci.simulationStep()
                 sim = traci.simulation.getSubscriptionResults()
                 now = sim[tc.VAR_TIME]
@@ -383,6 +412,9 @@ def run(experiment: Experiment, directory: Path, *, gui=False, replay=False) -> 
                 stats["teleports"] += sim[tc.VAR_TELEPORT_STARTING_VEHICLES_NUMBER]
                 if control or replay:
                     for vid in departed:
+                        if replay:
+                            # Departures include unfinished vehicles missing from tripinfo.
+                            departures[vid] = step
                         traci.vehicle.subscribe(vid, fields)
                     vehicles = traci.vehicle.getAllSubscriptionResults()
                     if static_routes:
@@ -395,7 +427,13 @@ def run(experiment: Experiment, directory: Path, *, gui=False, replay=False) -> 
                         frame = [now, stats["arrived"], list(_replay_frame(
                             vehicles, granted, control.trace if experiment.upstream_requests else None))]
                         for row in frame[2]:
-                            traffic.observe(row[0], row[8], step)
+                            vid = row[0]
+                            # First contact includes held requests without a plan.
+                            if len(row) > 10 and row[10][2] == now:
+                                by_vehicle[vid].append((step, row[10][0], 0))
+                            node = traffic.observe(vid, row[8], step)
+                            if node in signals:
+                                by_vehicle[vid].append((step, node, 2))
                         if step:
                             stream.write(",")
                         stream.write(json.dumps(frame, separators=(",", ":")))
@@ -437,7 +475,11 @@ def run(experiment: Experiment, directory: Path, *, gui=False, replay=False) -> 
                         round(rate / result["vehicle_km"], 3) if result["vehicle_km"] else None)
         if replay:
             stream.write('],"summary":' + json.dumps(result))
+            od = endpoints(directory, experiment.step, frame_count, departures)
+            stream.write(',"od":' + json.dumps(od, separators=(",", ":"), allow_nan=False))
             stream.write(',"traffic":' + json.dumps(traffic.result(), separators=(",", ":")))
+            markers = _replay_events(event_log, by_vehicle, experiment)
+            stream.write(',"vehicle_events":' + json.dumps(markers, separators=(",", ":")))
             if experiment.ssam:
                 conflicts = replay_conflicts(directory, experiment.step)
                 stream.write(',"conflicts":' + json.dumps(conflicts, allow_nan=False))

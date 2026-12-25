@@ -20,6 +20,11 @@ from pathlib import Path
 import xml.etree.ElementTree as ET
 from xml.parsers import expat
 
+if __package__:
+    from .public_tables import table_directory
+else:
+    from public_tables import table_directory
+
 
 RADIUS_M = 30
 OUTER_M = 100
@@ -221,7 +226,7 @@ def report(directory):
 
 
 def save(results, output):
-    output = Path(output)
+    output = table_directory(output)
     output.mkdir(parents=True, exist_ok=True)
     totals, events = zip(*results)
     identity = {(r["network"], r["seed"], r["policy"]) for r in totals}

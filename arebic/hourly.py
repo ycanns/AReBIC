@@ -23,6 +23,7 @@ import xml.etree.ElementTree as ET
 from .assessment import replay_conflicts
 from .comparison import COLUMNS, POLICIES, pool_trials, verify_region
 from .examples import version_assets
+from .public_tables import publish_files
 from .ssam import export_trj, _FORMAT, _DIMENSIONS, _TIMESTEP, _VEHICLE
 from . import stops
 from .coverage import coverage
@@ -306,9 +307,7 @@ def publish(root: Path, docs: Path):
             target = tracks / p.name
             shutil.move(str(p), str(target))
             old.discard(target)
-        for p in stage.glob("*.csv"):
-            p.replace(docs / p.name)
-        (stage / "hour.js").replace(docs / "hour.js")
+        publish_files(stage, docs, "hour.js")
         version_assets()
         for p in old:
             p.unlink()

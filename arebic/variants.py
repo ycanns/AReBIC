@@ -8,10 +8,10 @@ import json
 from multiprocessing import get_context
 from pathlib import Path
 import re
-from tempfile import TemporaryDirectory
 from xml.parsers import expat
 
 from . import hourly, lane_audit, paired
+from .public_tables import staged_export
 from .simulation import Experiment, run
 
 FRAME_FIELDS = ("network", "variant", "junction", "seed", "collision_time_s", "type", "stage",
@@ -96,9 +96,7 @@ def export(output, rows, audits, collisions, frames=None):
         events.extend(dict(variant=variant, **e) for e in cases)
     if expected:
         raise ValueError(f"Missing lane audits: {list(expected)}")
-    output.mkdir(exist_ok=True, parents=True)
-    with TemporaryDirectory(dir=output) as folder:
-        stage = Path(folder)
+    with staged_export(output) as stage:
         hourly._table(stage / "67-variants.csv", rows[0].keys(), rows)
         hourly._table(stage / "67-lanes.csv", totals[0].keys(), totals)
         hourly._table(stage / "67-rear.csv", ("variant", *lane_audit.EVENT_FIELDS), events)
@@ -111,8 +109,6 @@ def export(output, rows, audits, collisions, frames=None):
             data = json.dumps(list(_display(rows, totals)), allow_nan=False, separators=(",", ":"))
             (stage / "67-variants.js").write_text("window.AREBIC_VARIANTS=" + data + ";\n",
                                                   encoding="utf8")
-        for item in stage.iterdir():
-            item.replace(output / item.name)
 
 
 def incidents(jobs):

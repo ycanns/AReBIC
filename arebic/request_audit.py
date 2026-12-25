@@ -8,6 +8,7 @@ from pathlib import Path
 
 from .controller import CHECKPOINTS
 from .cooperative import LOOKAHEAD_M
+from .public_tables import table_path
 from .va_geometry import load_junctions
 
 
@@ -107,7 +108,7 @@ def main():
         parser.add_argument("--" + key, type=Path, required=True)
     args = parser.parse_args()
     rows = list(compare(args.baseline, args.improved, args.requests))
-    with args.output.open("w", newline="", encoding="utf8") as f:
+    with table_path(args.output).open("w", newline="", encoding="utf8") as f:
         writer = csv.DictWriter(f, fieldnames=list(rows[0]), lineterminator="\n")
         writer.writeheader()
         writer.writerows(rows)

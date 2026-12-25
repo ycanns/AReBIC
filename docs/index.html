@@ -4,9 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>SUMO + AReBIC</title>
-  <link rel="stylesheet" href="style.css?v=ff624b170f4c">
-  <script defer src="demo.js?v=2c3110ee0372"></script>
-  <script defer src="requests.js?v=13dbc2b85c9f"></script>
+  <link rel="stylesheet" href="style.css?v=9e6263751c42">
+  <script defer src="demo.js?v=44f2adf14410"></script>
+  <script defer src="requests.js?v=7473fe8bd95a"></script>
   <script defer src="turns.js?v=c84df011e4d5"></script>
   <script defer src="indicators.js?v=242cbf9cb269"></script>
   <script defer src="rse.js?v=73c27d65690d"></script>
@@ -14,12 +14,18 @@
   <script defer src="improved.js?v=380500a7953e"></script>
   <script defer src="paired.js?v=7fd7004f205e"></script>
   <script defer src="exits.js?v=2b287da8c196"></script>
-  <script defer src="stream.js?v=3c39c6b12cf4"></script>
+  <script defer src="stream.js?v=99b421d50054"></script>
   <script defer src="comparison.js?v=f8cdfc81ab63"></script>
   <script defer src="prior.js?v=90b724af5ddf"></script>
   <script defer src="traffic-data.js?v=2c5077a0b785"></script>
   <script defer src="traffic.js?v=6e2be30f25a0"></script>
-  <script defer src="viewer.js?v=72cd40626027"></script>
+  <script defer src="od-data.js?v=aee6c2d48e48"></script>
+  <script defer src="od.js?v=b4f65e64c4f6"></script>
+  <script defer src="od-map.js?v=4c11550969f3"></script>
+  <script defer src="vehicle-events.js?v=0be65cd604f8"></script>
+  <script defer src="vehicle-data.js?v=1a01aac19c5a"></script>
+  <script defer src="vehicle-profile.js?v=5d1c5835831e"></script>
+  <script defer src="viewer.js?v=1992e47764ee"></script>
 </head>
 <body>
   <header>
@@ -90,8 +96,30 @@
             </svg>
             차량 많은 곳
           </button>
-          <span>교차로를 누르면 교통량을, 차량을 누르면 주행 궤적을 볼 수 있습니다.</span>
+          <span>교차로를 누르면 교통량을, 차량을 누르면 궤적과 속도 그래프를 볼 수 있습니다.</span>
         </div>
+        <div id="odTools" hidden>
+          <div class="odControls">
+            <label for="odMode">OD 수요</label>
+            <select id="odMode" aria-label="출발지와 도착지 버블 표시">
+              <option value="both">출발 + 도착</option>
+              <option value="O">출발지</option>
+              <option value="D">도착지</option>
+              <option value="off">숨기기</option>
+            </select>
+            <button type="button" id="odFit">전체 보기</button>
+          </div>
+          <div class="odTotals">
+            <span>누적 요청 <b id="odDue"></b></span>
+            <span class="odOrigin">출발 <b id="odOut"></b></span>
+            <span class="odDestination">도착 <b id="odIn"></b></span>
+          </div>
+          <button type="button" id="odToggle" aria-controls="odList" aria-expanded="false">지점별 표</button>
+        </div>
+        <section id="odList" aria-label="출발지와 도착지별 누적 수요" hidden>
+          <div id="odTables"></div>
+          <p id="odNote"></p>
+        </section>
         <div class="map">
           <canvas id="roads" aria-hidden="true"></canvas>
           <canvas id="cars" tabindex="0" aria-label="차량 위치 지도. 방향키로 이동하고 더하기와 빼기로 확대하거나 축소하세요."></canvas>
@@ -119,6 +147,11 @@
             <button id="in" aria-label="확대" disabled>+</button>
           </div>
           <output id="vehicle" hidden></output>
+          <div id="odTip" hidden>
+            <div><b id="odName"></b><button type="button" id="odClose" aria-label="지점 정보 닫기">×</button></div>
+            <span id="odNumbers"></span>
+            <span id="odRemainder"></span>
+          </div>
           <div id="tracking" hidden>
             <span id="trackedId"></span>
             <span id="trackedSpeed"></span>
@@ -128,6 +161,10 @@
             <span id="bufferText" role="status"></span>
             <button type="button" id="retry" hidden>다시 시도</button>
           </div>
+        </div>
+        <div id="odKey" hidden>
+          <span>전체 수요</span><span>누적 배정</span><span>실제 출발·도착</span>
+          <small>원 안의 숫자는 실제 대수 / 누적 배정 대수</small>
         </div>
         <div id="mapTools" hidden>
           <div id="coverageTools" hidden>
@@ -252,6 +289,28 @@
         </section>
       </section>
       <aside>
+        <section id="vehiclePanel" aria-labelledby="vehicleTitle" hidden>
+          <div class="vehicleHeading">
+            <h2 id="vehicleTitle"><span id="vehicleName"></span> 주행 기록</h2>
+            <button type="button" id="wideProfile" aria-expanded="false">넓게 보기</button>
+          </div>
+          <div class="sampleHeading">
+            <span id="vehicleKind"></span>
+            <span id="sampleTime"></span>
+          </div>
+          <div id="sampleValues">
+            <div>속도<br><b id="sampleSpeed">–</b> km/h</div>
+            <div>가감속도<br><b id="sampleAcceleration">–</b> m/s²</div>
+          </div>
+          <svg id="vehiclePlot" role="slider" tabindex="0" aria-label="선택 차량의 주행 시각" aria-describedby="plotHint" aria-orientation="horizontal"></svg>
+          <div id="visitTools">
+            <select id="vehicleVisit" aria-label="차량이 접근한 신호 교차로와 시각"></select>
+            <button id="visitZoom" type="button" aria-pressed="false">구간 확대</button>
+          </div>
+          <div id="visitEvents"></div>
+          <p id="profileSource"></p>
+          <p id="plotHint">그래프나 이벤트 시각을 누르면 해당 장면으로 이동합니다.</p>
+        </section>
         <section class="stats">
           <h2>현재 네트워크 속도상태<span id="status">일시 정지</span></h2>
           <div class="speed">평균 속도<strong id="speed">–</strong>km/h</div>
@@ -488,6 +547,7 @@
     <section class="guide">
       <h2>주행 기록 읽기</h2>
       <p id="method"></p>
+      <p><b>OD 수요</b>에서 주황색은 출발지, 하늘색은 도착지입니다. 점선 원은 전체 수요, 실선 원은 현재까지 요청된 대수, 채워진 면적은 실제 출발하거나 도착한 대수입니다. 도착지의 누적 배정도 출발 요청 시각을 기준으로 세므로 미도착에는 출발 대기와 운행 중 차량이 포함됩니다. 원을 누르면 해당 지점의 수치가 표시됩니다. <b>지점별 표</b>에서 지점 이름을 누르면 지도가 확대됩니다.</p>
       <p><b>OBU–RSE</b>를 켜면 차량 단말기와 노변 장치의 통신이 가능한 진입 차로가 파란색으로 표시됩니다. 하늘색 선은 통신 시작점입니다. <b>구간 맞춤</b>을 누르면 정지선부터 상류 경계까지 보입니다. 길이는 차로를 따라 최대 91.44 m입니다. 고정·최적화 신호에서는 이 표시를 사용하지 않습니다.</p>
       <p>목록의 <b>요청 순서</b>는 CV 100%로 120초간 실행한 별도 예제입니다. 후속 차량까지 계획하며, 차로와 진로가 맞지 않거나 진출 공간이 부족하면 해당 차량과 후속 차량의 예약을 보류합니다. 짧은 진입로에서는 다른 신호나 분기 없이 일대일로 이어지는 상류 차로까지 관측합니다.</p>
       <p>목록의 <b>결합형</b>은 CV 50%로 120초간 실행한 예제입니다. <a href="fourway.html">VA 제어 4종 비교</a>에서는 기존형, 협력형, 요청 순서형, 결합형을 CV 50%로 1시간씩 실행한 결과를 볼 수 있습니다. 이 중 기본 재생 목록에 있는 1시간 기록은 기존형과 협력형(개선 AReBIC)입니다.</p>
@@ -495,7 +555,9 @@
       <p>목록에서 번호를 고르거나 지도에 표시된 교차로를 누르면 확대됩니다. 파란 원은 신호 교차로입니다. <span id="priorityGuide" hidden>보라색 마름모는 연결부를 보정한 우선통행 교차로입니다. </span><b>차량 많은 곳</b>은 현재 시각에 반경 75 m 안에 차량이 가장 많은 신호 교차로를 찾아줍니다.</p>
       <p id="stopGuide" hidden>지도 아래의 진입 전 정지율은 재생 중인 방식의 시드 1 전체 기록을 사용합니다. 신호 교차로를 선택하면 해당 지점의 진입 기록을, 전체 보기에서는 모든 신호 교차로의 합계를 표시합니다. 복원망에서는 67번 추돌형 또는 299·300번 교차형 상충을 선택하고 같은 시각의 다른 제어 방식으로 전환할 수 있습니다. 302번에서는 이전 실험의 충돌 원인도 확인할 수 있습니다. 점선 원은 반경 30 m입니다.</p>
       <p id="exitGuide" hidden>67번의 청록색 출구가 v76입니다. <b>저속 대기행렬</b>은 각 차로에서 연속으로 줄 선 가장 많은 저속 차량 수를 보여줍니다. 그래프에는 두 차로 중 더 큰 값을 사용합니다. <b>정지 대수</b> 그래프는 같은 시각 두 차로의 정지 대수를 합산합니다. 그래프 위의 시각 버튼을 누르면 해당 지표가 처음으로 최댓값에 도달한 장면으로 이동합니다.</p>
-      <p>휠, 두 손가락, +와 − 버튼으로 확대·축소하고 지도를 끌어 이동하세요. 차량을 누르면 지나온 경로는 민트색 실선으로, 이후 경로는 분홍색 점선으로 표시됩니다. 시뮬레이션에서 실제로 기록한 구간만 그립니다. <b>경로 전체 보기</b>로 선택 차량의 궤적을 한눈에 보고, ×나 Esc로 추적을 종료할 수 있습니다.</p>
+      <p>차량을 누르면 지나온 경로는 민트색 실선으로, 이후 경로는 분홍색 점선으로 표시됩니다. <b>경로 전체 보기</b>로 기록된 구간을 한눈에 볼 수 있습니다. 휠, 두 손가락, +와 − 버튼으로 확대·축소하거나 지도를 끌어도 선택은 유지됩니다. <b>차량 따라가기</b>로 차량을 다시 중앙에 놓고, ×나 Esc로 선택을 해제하세요.</p>
+      <p><b>차량 주행 기록</b>의 위 그래프는 속도, 아래 그래프는 가감속도입니다. 검은 세로선은 현재 시각입니다. 교차로를 골라 <b>구간 확대</b>를 누르면 통신 시작부터 실제 진입까지 전후 5초를 포함해 볼 수 있습니다. 그래프나 이벤트 시각을 누르면 해당 장면으로 이동합니다. 여러 번 허가된 경우 각 시각을 따로 표시합니다.</p>
+      <p>커넥티드 차량의 OBU–RSE 통신 시작은 최초 요청 또는 기존 제어기의 첫 검지 기록을 기준으로 합니다. 일반 차량은 최초 검지로 구분합니다. 고정·최적화 신호는 실제 진입만 표시합니다. 1시간 기록에는 가감속도가 없어 연속된 두 시점의 속도 변화량을 경과 시간으로 나눕니다.</p>
       <p>쉼표(,)와 마침표(.) 키로 이전·다음 기록을 한 시점씩 볼 수 있습니다. VA 예제는 0.5초 간격입니다. 재생 중에는 두 기록 사이의 차량 위치를 보간합니다. 넓은 지역을 볼 때는 차량을 점으로 표시합니다. CV 비율은 차량을 커넥티드 차량으로 설정할 확률입니다.</p>
       <p>평균 속도와 밀도에는 화면 밖 차량도 포함합니다. 밀도는 현재 운행 대수를 교차로 내부 연결로를 제외한 전체 차로 길이로 나눈 값입니다. 전체 실행 결과에서 통행 시간과 대기 시간은 도착한 차량만으로 계산합니다.</p>
       <p><b>네트워크 교통량</b>은 실제로 출발한 차량을, 선택한 교차로의 교통량은 각 접근로에서 교차로로 진입한 차량을 셉니다. 그래프는 각 시점까지 최근 60초 동안의 진입 대수를 보여줍니다. 첫 60초 동안은 시작부터 현재까지 셉니다. 기록에 없는 값은 –로 표시합니다.</p>
@@ -509,14 +571,15 @@
         <pre><code>python -m arebic --network va --mode arebic --hybrid --duration 120 --penetration 0.5 --seed 1 --replay --output runs/hybrid-demo</code></pre>
         <p>단일 교차로에서 신호 주기와 현시별 녹색 시간을 탐색하려면 다음 명령을 실행하고 <code>runs/search/winner/replay.json</code>을 여세요.</p>
         <pre><code>python -m arebic --optimize --cycles 68,78,88 --workers 4 --safety --replay --output runs/search</code></pre>
-        <p>VA 전체망과 부분망에서 299·300번 상충 구역을 복원하고 302번을 보정한 도로망의 기존·개선 AReBIC을 비교하려면 SSAM 콘솔과 libsumo 1.29.0을 준비하세요. 원래 수요의 100%, CV 50%로 시드 1~3에서 한 시간씩 실행합니다. <code>runs/restored-after/paired.csv</code>에서 시드별 수치와 합산 결과를 볼 수 있습니다.</p>
-        <pre><code>LIBSUMO_AS_TRACI=quiet python -m arebic.upgrade --before runs/restored-before --after runs/restored-after --run-baseline --workers 3 --publish</code></pre>
+        <p>VA 전체망과 부분망에서 299·300번 상충 구역을 복원하고 302번을 보정한 도로망의 기존·개선 AReBIC을 비교하려면 SSAM 콘솔과 libsumo 1.29.0을 준비하세요. 원래 수요의 100%, CV 50%로 시드 1~3에서 한 시간씩 실행합니다. 로컬 결과 폴더에서 시드별 수치와 합산 결과를 볼 수 있습니다.</p>
+        <pre><code>LIBSUMO_AS_TRACI=quiet python -m arebic.upgrade --before runs/va-base --after runs/va-meter --run-baseline --workers 3</code></pre>
         <p>직전 개선형도 같은 도로망에서 실행해 v76 대기행렬과 302번 상충 분석을 갱신하려면 이어서 실행하세요.</p>
-        <pre><code>LIBSUMO_AS_TRACI=quiet python -m arebic.exits --baseline runs/restored-before --previous runs/restored-prior --improved runs/restored-after --run-previous --workers 3 --output docs</code></pre>
+        <pre><code>LIBSUMO_AS_TRACI=quiet python -m arebic.exits --baseline runs/va-base --previous runs/va-prev --improved runs/va-meter --run-previous --workers 3 --output runs/va-report</code></pre>
+        <p>이 명령은 실험 결과를 로컬에 저장합니다. 공개 재생 예제를 교체할 때는 <a href="https://github.com/ycanns/AReBIC#한-시간-웹-뷰어-갱신">한 시간 웹 뷰어 갱신</a> 안내에 따라 교통량과 차량별 기록, OD 수요도 함께 갱신하세요.</p>
         <p>고정 신호·최적화 신호·AReBIC을 비교하려면 아래 명령으로 별도의 실험을 실행하세요.</p>
         <pre><code>LIBSUMO_AS_TRACI=quiet python -m arebic --network va --compare --replications 3 --ssam-only --workers 4 --duration 3600 --scale 1 --penetration 0.5 --output runs/hour/va
 LIBSUMO_AS_TRACI=quiet python -m arebic --network district --compare --replications 3 --ssam-only --workers 4 --duration 3600 --scale 1 --penetration 0.5 --output runs/hour/district</code></pre>
-        <p>결과표는 <code>comparison.csv</code>와 <code>comparison.json</code>에 저장됩니다. 한 시간 분량의 차량 궤적은 용량이 큽니다. 로컬 파일 열기를 시험하려면 <code>--duration 120 --replay</code>로 짧게 실행한 뒤 상단의 <b>기록 열기</b>에서 <code>comparison.replay.json</code>을 선택하세요.</p>
+        <p>한 시간 분량의 차량 궤적은 용량이 큽니다. 로컬 파일 열기를 시험하려면 <code>--duration 120 --replay</code>로 짧게 실행한 뒤 상단의 <b>기록 열기</b>에서 <code>comparison.replay.json</code>을 선택하세요.</p>
         <p><code>fixed</code>, <code>optimized</code>, <code>arebic</code> 폴더의 <code>replay.json</code>을 따로 열 수도 있습니다. VA에서 개선 AReBIC만 실행하려면 <code>--mode arebic --improved</code>를 사용하세요. <b>기본 예제로 돌아가기</b>를 누르면 원래 예제를 다시 볼 수 있습니다.</p>
         <p>짧은 단일 비교에서는 <code>--replications 3</code>을 빼고 새 출력 폴더를 지정하세요. SSAM 콘솔이 없으면 짧은 비교에서 <code>--ssam-only</code>를 <code>--safety</code>로 바꿔 SUMO SSM만 실행할 수 있습니다.</p>
       </details>

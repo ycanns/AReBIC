@@ -173,7 +173,8 @@
     return rows.map((sample, tick) => {
       for (let i = 0; i < sample.length; i += 4) {
         if ((sample[i] & 32767) === vehicle) {
-          return [block * record.block + tick, sample[i + 1] / 10, sample[i + 2] / 10];
+          return [block * record.block + tick, sample[i + 1] / 10, sample[i + 2] / 10,
+                  (sample[i + 3] >>> 16) / 10];
         }
       }
       return null;

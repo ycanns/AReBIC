@@ -20,6 +20,11 @@ from pathlib import Path
 import re
 import xml.etree.ElementTree as ET
 
+if __package__:
+    from .public_tables import table_path
+else:
+    from public_tables import table_path
+
 
 CAR_M = 4.76
 SPACE_M = CAR_M + 2.5
@@ -303,8 +308,9 @@ if __name__ == "__main__":
         cli.error("Use a positive worker count")
     with ProcessPoolExecutor(max_workers=args.workers) as pool:
         rows = list(pool.map(report, args.directories))
-    args.output.parent.mkdir(parents=True, exist_ok=True)
-    with args.output.open("w", encoding="utf8", newline="") as stream:
+    output = table_path(args.output)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with output.open("w", encoding="utf8", newline="") as stream:
         writer = csv.DictWriter(stream, fieldnames=rows[0].keys(), lineterminator="\n")
         writer.writeheader()
         writer.writerows(rows)

@@ -72,14 +72,14 @@ python -m arebic.ssam
 ## VA 네 방식의 한 시간 비교
 
 - 기존형, 협력형(`--improved`, `queue`), 요청 순서형(`--orchestrate`), 결합형(`--hybrid`)을 구분한다. 두 망에서 시드 1~3, 3,600초, 0.5초 스텝, 수요 100%, CV 50%로 맞춘다. `python -m arebic.fourway --simulate`는 네 출력 경로를 미리 검사한다. 이미 실행한 자료는 같은 명령에서 `--simulate`를 빼고 분석한다. 네 경로와 실행 환경은 README를 따른다.
-- `fourway.csv` 24개 행과 `fourway.js`의 8개 합산값을 대조한다. 시드별 입력 XML 세 종류, 차량 보존, 상류 계획, 속도 명령, 신호별 허가 및 SSAM 7,200개 스텝과 분석 종료를 검증한다. 67번 반경 30 m 추돌형은 실제 진입 1,000회당 지표도 함께 본다. 교통 효율과 SSAM 상충이 다르게 변하면 둘 다 보고한다. 웹의 120초 진단 예제는 한 시간 분석에 합치지 않는다.
+- 로컬 `fourway.csv`의 실행 결과 24행과 웹 뷰어 `fourway.js`의 8개 합산값을 대조한다. 시드별 입력 XML 세 종류, 차량 보존, 상류 계획, 속도 명령, 신호별 허가 및 SSAM 7,200개 스텝과 분석 종료를 검증한다. 67번 반경 30 m 추돌형은 실제 진입 1,000회당 지표도 함께 본다. 교통 효율과 SSAM 상충이 다르게 변하면 둘 다 보고한다. 웹의 120초 진단 예제는 한 시간 분석에 합치지 않는다.
 
 ## 기존·개선 AReBIC 비교
 
 - `--mode arebic`은 기존 제어다. 개선형은 VA와 부분망에서 `--improved`로 명시한다. `arebic/cooperative.py`에서 실제 후미 잠금, 모든 선두 우선 예약, 출구 차단 중인 저속 차량의 관측과 CV 전용 속도 명령을 유지한다. 개선형은 CPU 전용이다. 기존 Metal 경로는 건드리지 않는다.
 - `python -m unittest tests.test_cooperative tests.test_paired tests.test_upgrade -v`와 README의 1시간 대조 실험을 사용한다. 대조군과 개선형의 도로망·수요·SUMO 설정 XML과 분석 조건을 대조하고 두 망에서 시드 1~3 모두 보고한다. 정지율은 진입 건수 기준이고 추돌형 상충의 범위는 최소 PET 좌표 반경 30·50·100 m다.
-- `arebic.upgrade --run-baseline --publish`로 기존형과 이번 개선형을 302번 보정망에서 실행하고 `arebic.exits --run-previous`로 직전 개선형까지 추가한다. 세 제어기·두 망·시드 1~3의 18회 실험이며 동일 시드의 도로망·수요·SUMO 설정 XML을 바이트로 대조한다. 재현 절차는 README의 ‘개선형 재현’을 따른다. `paired.csv`와 `exits.csv`의 공통 행, 도착·미출발·운행 중 합계, SSAM 임계값, 주행 거리당 상충, 시드 1의 두 차로 시계열과 합산 수치를 대조한다.
-- 302번의 보정 근거는 [VA302.md](VA302.md)를 확인한다. 원본의 15212와 15215 사이에는 명시된 상충 구역이 없다. 다섯 차로 연결, 양보 관계, 내부 차로변경 제한, 양방향 상충 범위와 12개 동시 접근 조건은 `tests.test_302`로 검증한다. `docs/302-before.csv`는 6ce28c4에서 보존한 이전 개선형 6회의 재분석 결과다. `docs/67-*`와 `docs/299-*`도 이전 실험 자료이며 302번 보정 후 자료와 섞지 않는다.
+- `arebic.upgrade --run-baseline --publish`로 기존형과 이번 개선형을 302번 보정망에서 실행하고 `arebic.exits --run-previous`로 직전 개선형까지 추가한다. 세 제어기·두 망·시드 1~3의 18회 실험이며 동일 시드의 도로망·수요·SUMO 설정 XML을 바이트로 대조한다. 재현 절차는 README의 ‘개선형 재현’을 따른다. 로컬 분석표 `paired.csv`와 `exits.csv`의 공통 행, 도착·미출발·운행 중 합계, SSAM 임계값, 주행 거리당 상충, 시드 1의 두 차로 시계열과 합산 수치를 대조한다.
+- 302번의 보정 근거는 [VA302.md](VA302.md)를 확인한다. 원본의 15212와 15215 사이에는 명시된 상충 구역이 없다. 다섯 차로 연결, 양보 관계, 내부 차로변경 제한, 양방향 상충 범위와 12개 동시 접근 조건은 `tests.test_302`로 검증한다. `6ce28c4` 당시 이전 개선형 6회의 재분석표와 67번·299번의 이전 실험 기록은 로컬에만 보관한다. 302번 보정 후 자료와 섞지 않는다.
 - 67번 v76과 102번의 제어는 `arebic.exit_meter`에서 수정한다. 두 진출 차로를 구분하고 관측 차량·허가 차량을 이중 차감하지 않는다. 신규 허가를 보류해도 이동 차량의 허가, 후미 잠금과 대기 순번을 유지한다. 하류 처리 우선순위는 안전 검사를 대체하지 않는다. `tests.test_exit_meter`, `tests.test_exit_audit`, `tests.test_exits`로 대기열, 강제 이동 제외, 정지 시간 및 공개 결과를 검증한다.
 - 299·300번의 원본 상충 설정은 `arebic.import_va`, `va.json`과 `arebic.regional`을 함께 확인한다. 원본 경로 가중치는 유지한다. 299번을 공통 앵커로 쓰고 511→341이 직진 두 차로에 진입 전에 양보하는지, 7.26 m 연장한 내부 차로에서 차로변경을 제한하는지 `tests.test_va_junctions`로 확인한다. 원본의 우선권 해석, 속도 구역과 SUMO 안전거리 근사는 MODEL.md에 명시한다.
 - 67번 제한 구간은 `arebic/lane_guard.py`에서 제어한다. `--guard67 off`, `lanes`, `warning`, `queue`를 구분하고, 두 차종이 차로 유지와 희망 차두시간 안내에 반응한다는 가정을 표시한다. 직전 개선형은 `warning`, 이번 개선형은 기본값 `queue`다. 개별 차종 복제 후에도 원래 CV 배정과 모드를 복구하고 일반 차량에는 목표 속도를 전송하지 않는다. `tests.test_lane_guard`, `tests.test_lane_audit`, `tests.test_variants`를 실행한다. 차로 잠금과 실제 허가를 구분한다.
@@ -97,10 +97,14 @@ python -m arebic.ssam
 ## 결과와 배포
 
 - `runs/`는 로컬 실험 폴더다. 서로 다른 실험은 별도 출력 경로를 쓴다. 원본 연구 폴더, .mat, .inp, DLL, 논문, 개인 경로, 가상환경, 원본 로그를 커밋하지 않는다.
-- 기존 단일 교차로 5개 예제, 요청 순서 3개, 결합형 2개 예제와 McT7F9 표는 `python -m arebic.examples`로 갱신한다. 화면 코드나 스타일만 변경한 경우 `python -m arebic.examples --assets-only`로 HTML의 16개 파일 버전을 갱신한다. 예제 수치를 손으로 편집하지 않는다.
+- 공개 저장소와 GitHub Pages에는 웹 뷰어의 재생·비교에 필요한 자산만 실험 결과로 포함한다. 별도 분석표와 원본 자료를 공개하거나 다운로드 버튼·링크를 추가하지 않는다. 과거 버전의 자료 링크도 같은 원칙을 따른다. 저장소의 `docs/`를 대상으로 생성한 별도 CSV와 `67-variants.js`는 `runs/public-tables/`에만 보관한다. 별도 로컬 경로로 지정한 실험 출력은 해당 경로에 둔다.
+- 기존 단일 교차로 5개 예제, 요청 순서 3개, 결합형 2개 예제와 McT7F9 표는 `python -m arebic.examples`로 갱신한다. 화면 코드나 스타일만 변경한 경우 `python -m arebic.examples --assets-only`로 HTML의 22개 파일 버전을 갱신한다. 예제 수치를 손으로 편집하지 않는다.
 - 고정·최적화 신호를 포함한 3종 비교 자료를 별도로 갱신할 때는 README의 libsumo 1.29.0 명령을 새 출력 폴더에서 실행한 뒤 `python -m arebic.hourly --root runs/hour`로 만든다. 수요 100%, CV 50%, 3,600초, 0.5초 간격, 시드 1~3, 두 도로망과 세 방식의 18개 결과를 확인한다. 각 시드마다 기본 후보 6개를 같은 실행 환경에서 검증한다. 충돌·강제 이동 때문에 전부 탈락한 경우만 추가 8개를 모두 기록한다. SSAM 단독 분석에서 비워 둔 SSM 필드를 0으로 채우지 않는다.
-- `docs/hour.js`와 `docs/tracks/`에는 시드 1의 모든 차량 표본을 유지한다. v76의 7,200개 시점별 차로별 저속열·정지 대수, 302번 확대, 신호 교차로 수, 선택한 차량의 속도·허가, 분 경계 탐색, 시각과 확대 위치를 유지한 정책 전환, 충돌 직전 이동과 시드 합산 전환을 확인한다. 공개 CSV의 합계와 README를 대조한다. `python -m unittest tests.test_examples tests.test_hourly -v`, `node --check docs/stream.js`, `node tests/check_stream.js`로 색인과 600개 분 단위 주행 기록을 확인한다. Node 22 이상을 권장한다.
-- VA 주행 기록을 갱신하면 같은 실행의 FCD로 `arebic.indicators`와 `arebic.traffic`을 실행하고 자산 버전을 갱신한다. 아카이브와 보정망은 각자의 60개 조각 해시 묶음으로 식별한다. 재생 자료의 원본 차로 이력과 점등 기록을 구분한다.
+- `docs/hour.js`와 `docs/tracks/`에는 시드 1의 모든 차량 표본을 유지한다. v76의 7,200개 시점별 차로별 저속열·정지 대수, 302번 확대, 신호 교차로 수, 선택한 차량의 속도·허가, 분 경계 탐색, 시각과 확대 위치를 유지한 정책 전환, 충돌 직전 이동과 시드 합산 전환을 확인한다. 뷰어의 실행별 수치와 합계를 README 및 해당 로컬 실험 결과와 대조한다. `python -m unittest tests.test_examples tests.test_hourly -v`, `node --check docs/stream.js`, `node tests/check_stream.js`로 색인과 600개 분 단위 주행 기록을 확인한다. Node 22 이상을 권장한다.
+- VA 주행 기록을 갱신하면 같은 실행의 FCD로 `arebic.indicators`와 `arebic.traffic`을 실행한다. 이어서 같은 실행 루트를 지정해 `arebic.vehicle_events`와 `arebic.endpoints`를 실행하고 자산 버전을 갱신한다. 아카이브와 보정망은 각자의 60개 조각 해시 묶음으로 식별한다. 재생 자료의 원본 차로 이력과 점등 기록을 구분한다.
+- [차량 그래프](MODEL.md#차량-주행-기록의-시간축)는 최초 관측, 재허가를 포함한 허가, 실제 진입을 분리한다. 관측 가감속도와 속도 차분을 구분한다. `python -m unittest tests.test_replay_events tests.test_vehicle_events -v`, `node tests/check_vehicle_data.js`, `node tests/check_profile.js`를 실행한다. 브라우저의 `tests/check_profile.html`에서 확대·축소와 드래그 후 선택 유지, 차량 따라가기, 시간축 탐색, 교차로별 실제 표식, 미진입과 일반 차량을 확인한다.
 - [교통량과 밀도 기준](MODEL.md#재생-시점의-교통량과-밀도)을 따른다. `python -m unittest tests.test_traffic -v`, `node tests/check_traffic.js`, `node tests/check_trajectory.js`로 진입 수, 시간 경계, 궤적의 누락과 강제 이동을 확인한다. `tests/check_viewer.html`에서 교차로 선택과 해제, 되감기, 과거·이후 궤적의 두 색과 고정 카드 높이를 확인한다.
-- GitHub Pages는 `main`의 `/docs`에서 배포된다. 공개 링크는 `https://ycanns.github.io/AReBIC/`을 사용하고 내부 파일은 상대 경로와 오프라인 열기를 유지한다. `node --check docs/viewer.js` 후 브라우저에서 세 도로망과 20개 예제 전환, 재생·탐색, 확대, 상충 이동, McT7F9 비교표, 두 VA 비교 링크와 CSV, 로컬 JSON 열기를 확인한다. 사용자가 선택한 파일은 브라우저 밖으로 보내지 않는다.
+- [OD 수요](MODEL.md#출발지와-도착지의-누적-수요)는 출발지와 도착지 양쪽에 같은 요청 시각을 쓴다. 미출발 차량도 배정에 포함한다. 매 시점 실제 출발 합계는 네트워크 진입 수와, 도착 합계는 재생 기록의 도착 누계와 일치해야 한다. 한 시간 기록은 `python -m arebic.endpoints --archive runs/hour --baseline runs/va-base --improved runs/va-meter`로 `docs/od-data.js`를 다시 만든다. 실행 경로는 해당 주행 기록에 맞춘다.
+- `docs/od.js`와 `docs/od-map.js`를 수정하면 `python -m unittest tests.test_endpoints -v`와 `node tests/check_od.js`를 실행한다. 로컬 서버에서 `tests/check_od.html`을 열어 OD 수요 표시 전환, 전체 보기, 지점별 표, 확대·되감기, 점선 전체 수요·실선 누적 배정·내부 실제 대수를 확인한다.
+- GitHub Pages는 `main`의 `/docs`에서 배포된다. 공개 링크는 `https://ycanns.github.io/AReBIC/`을 사용하고 내부 파일은 상대 경로와 오프라인 열기를 유지한다. `node --check docs/viewer.js` 후 브라우저에서 세 도로망과 20개 예제 전환, 재생·탐색, 확대, 상충 이동, McT7F9 비교표, 두 VA 비교 링크와 로컬 JSON 열기를 확인한다. 별도 결과표가 배포 대상에 포함되지 않고 화면에 다운로드 기능이 없는지 점검한다. 사용자가 선택한 파일은 브라우저 밖으로 보내지 않는다.
 - 변경 파일과 `git diff --cached --check`를 검토한다. 실제 실행 결과와 추정치를 구분하고, VISSIM 수치 재현이나 실도로 안전을 근거 없이 주장하지 않는다.

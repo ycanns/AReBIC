@@ -1,11 +1,11 @@
 """Keep the two public controller comparisons matched to the actual replays."""
-import csv
 import math
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
 from arebic import hourly, upgrade
+from tests.local_tables import table
 
 
 class UpgradeTests(unittest.TestCase):
@@ -15,23 +15,34 @@ class UpgradeTests(unittest.TestCase):
         cls.report = hourly.manifest(cls.docs, "paired.js", "AREBIC_PAIRED")
         cls.extra = hourly.manifest(cls.docs, "improved.js", "AREBIC_IMPROVED")
 
-    def table(self, name):
-        with (self.docs / name).open(encoding="utf8", newline="") as f:
-            return list(csv.DictReader(f))
-
-    def test_matched_public_results_and_counts(self):
+    def test_local_exports_match_each_seed(self):
         records = self.report["rows"]
-        trials = self.table("paired.csv")
-        self.assertEqual(len(records), 16)
+        trials = table("paired.csv")
         self.assertEqual(len(trials), len(records))
         for row, trial in zip(records, trials):
             for k, v in row.items():
                 self.assertEqual(trial[k], str(v) if v is not None else "", k)
-        stops = self.table("paired-stops.csv")
-        incidents = self.table("paired-collisions.csv")
+        stops = table("paired-stops.csv")
+        incidents = table("paired-collisions.csv")
         self.assertEqual([r for r in incidents if r["policy"] == "improved"],
-                         self.table("improved-collisions.csv"))
-        for network, count in (("va", 51), ("district", 11)):
+                         table("improved-collisions.csv"))
+        for row in records:
+            if row["seed"] == "pooled":
+                continue
+            def same_trial(item):
+                return all(item[k] == str(row[k]) for k in ("network", "seed", "policy"))
+            sites = [v for v in stops if same_trial(v)]
+            self.assertEqual(len(sites), 51 if row["network"] == "va" else 11)
+            site, = [v for v in sites if v["junction"] == "67"]
+            for k in ("entries", "stopped", "rolling", "pending", "interrupted"):
+                self.assertEqual(row["j67_" + k], int(site[k]))
+                self.assertEqual(row[k], sum(int(v[k]) for v in sites))
+            self.assertEqual(row["collisions"], sum(map(same_trial, incidents)))
+
+    def test_matched_public_results_and_counts(self):
+        records = self.report["rows"]
+        self.assertEqual(len(records), 16)
+        for network in ("va", "district"):
             rows = [r for r in records if r["network"] == network]
             for seed in (1, 2, 3):
                 group = [r for r in rows if r["seed"] == seed]
@@ -39,16 +50,9 @@ class UpgradeTests(unittest.TestCase):
                 for k in ("network_sha256", "demand_sha256", "requested"):
                     self.assertEqual(group[0][k], group[1][k])
                 for r in group:
-                    selected = [v for v in stops if v["network"] == network
-                                and v["seed"] == str(seed) and v["policy"] == r["policy"]]
-                    self.assertEqual(len(selected), count)
-                    site, = [v for v in selected if v["junction"] == "67"]
-                    for k in ("entries", "stopped", "rolling", "pending", "interrupted"):
-                        self.assertEqual(r["j67_" + k], int(site[k]))
-                        self.assertEqual(r[k], sum(int(v[k]) for v in selected))
+                    self.assertEqual(r["entries"], r["stopped"] + r["rolling"])
+                    self.assertEqual(r["j67_entries"], r["j67_stopped"] + r["j67_rolling"])
                     self.assertEqual(r["ssam_conflicts"], r["rear_end"] + r["crossing"] + r["lane_change"])
-                    self.assertEqual(r["collisions"], sum(e["network"] == network and
-                                     e["seed"] == str(seed) and e["policy"] == r["policy"] for e in incidents))
                     if r["policy"] == "improved":
                         self.assertGreater(r["lane_holds_67"], 0)
                         self.assertGreater(r["queue_messages"], 0)
@@ -78,7 +82,11 @@ class UpgradeTests(unittest.TestCase):
                 first, = [r for r in self.report["rows"] if r["network"] == network and
                           r["policy"] == policy and r["seed"] == 1]
                 self.assertEqual(len(record["chunks"]), 60)
-                self.assertEqual(first["j67_entries"], record["stops"]["67"]["entries"])
+                self.assertEqual(len(record["stops"]), 51 if network == "va" else 11)
+                for field in ("entries", "stopped", "rolling", "pending", "interrupted"):
+                    self.assertEqual(first["j67_" + field], record["stops"]["67"][field])
+                    self.assertEqual(first[field], sum(v[field] for v in record["stops"].values()))
+                self.assertEqual(first["collisions"], len(record["incidents"]))
                 for key in ("demand_sha256", "arrived", "ssam_conflicts", "total_delay_s", "vehicle_km"):
                     self.assertEqual(first[key], record["summary"][key])
                 self.assertEqual(first["network_sha256"], record["pooled"]["network_sha256"])

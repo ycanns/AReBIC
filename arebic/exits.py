@@ -8,11 +8,11 @@ import json
 import math
 from multiprocessing import get_context
 from pathlib import Path
-from tempfile import TemporaryDirectory
 import xml.etree.ElementTree as ET
 
 from . import exit_audit, hourly, paired, stops, variants
 from .examples import version_assets
+from .public_tables import staged_export
 
 MODES = {"baseline": None, "previous": "warning", "improved": "queue"}
 RADIUS_M = 30
@@ -124,9 +124,7 @@ def export(output, rows, observations, jobs):
             raise ValueError(f"Unmatched collisions at {key}")
         public.append(dict(row, q76=observations[key][1], slow76=observations[key][2])
                       if row["seed"] == 1 else row)
-    output.mkdir(exist_ok=True, parents=True)
-    with TemporaryDirectory(dir=output) as tmp:
-        stage = Path(tmp)
+    with staged_export(output, "exits.js") as stage:
         hourly._table(stage / "exits.csv", rows[0].keys(), rows)
         hourly._table(stage / "exit-collisions.csv",
                       ("variant", "network", "seed", "time", "type", "lane", "first",
@@ -135,8 +133,6 @@ def export(output, rows, observations, jobs):
                       variants.incident_frames(jobs))
         script = json.dumps(dict(rows=public), allow_nan=False, separators=(",", ":"))
         (stage / "exits.js").write_text("window.AREBIC_EXITS=" + script + ";\n", encoding="utf8")
-        for path in stage.iterdir():
-            path.replace(output / path.name)
     if output.resolve() == Path("docs").resolve():
         version_assets()
 
