@@ -103,3 +103,23 @@ footer p { margin-bottom: 12px }
   section, tr { break-inside: avoid }
   .scroll { overflow: visible }
 }
+
+#languageSwitch { padding: 6px 10px; font-size: 13px; color: var(--teal); border: 1px solid #bed8d8; border-radius: 7px; white-space: nowrap }
+.notes { margin: 10px 0; padding-left: 1.35em; font-size: 14px; color: var(--muted); line-height: 1.6 }
+.notes li + li { margin-top: 3px }
+.notes li::marker { color: #31847f }
+dd .notes { margin: 0 }
+:lang(en) #charts div div { grid-template-columns: 91px minmax(15px, 1fr) 56px; gap: 7px }
+:lang(en) h3 { flex-wrap: wrap; gap: 3px 8px }
+@media (max-width:670px) {
+  .notes { font-size: 13px }
+  .repoLink { display: none }
+  nav { gap: 9px }
+  #languageSwitch { font-size: 12px; padding: 5px 7px }
+  :lang(en) table { min-width: 600px }
+}
+@media (max-width:370px) {
+  .brand svg { display: none }
+  #charts div div { font-size: 12px; gap: 5px }
+  #charts p { font-size: 12px }
+}

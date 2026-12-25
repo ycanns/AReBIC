@@ -2,8 +2,9 @@
 
 // Use the matched rows exported by arebic.fourway, including for file:// viewing.
 (() => {
+  const {en, t, bullets, setContext} = window.AREBIC_LANG;
   const el = id => document.getElementById(id);
-  const labels = {arebic: "기존형", improved: "협력형", orchestrate: "요청 순서형", hybrid: "결합형"};
+  const labels = {arebic: t("기존형", "Baseline"), improved: t("협력형", "Cooperative"), orchestrate: t("요청 순서형", "Request order"), hybrid: t("결합형", "Hybrid")};
   const policies = Object.keys(labels);
   const study = window.AREBIC_FOURWAY;
   const reference = el("reference");
@@ -24,7 +25,7 @@
 
   function number(value, digits = 0) {
     return Number.isFinite(value)
-      ? value.toLocaleString("ko-KR", {minimumFractionDigits: digits, maximumFractionDigits: digits})
+      ? value.toLocaleString(t("ko-KR", "en-US"), {minimumFractionDigits: digits, maximumFractionDigits: digits})
       : "–";
   }
 
@@ -45,9 +46,9 @@
     }
     const base = rows.find(r => r.policy === reference.value)[key];
     const diff = rows.find(r => r.policy === "hybrid")[key] - base;
-    const change = base > 0 ? (diff > 0 ? "+" : "") + number(diff * 100 / base, 2) + "%" : "산출 불가";
+    const change = base > 0 ? (diff > 0 ? "+" : "") + number(diff * 100 / base, 2) + "%" : t("산출 불가", "N/A");
     const status = !base || !diff ? "" : (diff > 0) === higherBetter ? "better" : "worse";
-    const delta = element("p", labels[reference.value] + " 대비 결합형 ");
+    const delta = element("p", t(labels[reference.value] + " 대비 결합형 ", "Hybrid vs. " + labels[reference.value] + " "));
     delta.append(element("b", change, status));
     panel.append(delta);
     return panel;
@@ -58,7 +59,7 @@
     const grid = element("table");
     grid.setAttribute("aria-label", title);
     const header = element("tr");
-    for (const name of ["지표", ...Object.values(labels)]) {
+    for (const name of [t("지표", "Metric"), ...Object.values(labels)]) {
       const th = element("th", name);
       th.scope = "col";
       header.append(th);
@@ -102,61 +103,64 @@
     el("error").hidden = !missing;
     el("report").hidden = missing;
     if (missing) return;
-    const region = network === "va" ? "VA 전체망" : "VA 부분망";
-    const period = pooled ? "시드 1–3 합산" : "시드 " + seed;
-    el("scope").textContent = region + " · " + period + " · 방식별 출발 요청 " + number(rows[0].requested) + "대";
+    const region = network === "va" ? t("VA 전체망", "Full VA network") : t("VA 부분망", "VA subnetwork");
+    const period = pooled ? t("시드 1–3 합산", "Seeds 1–3 pooled") : t("시드 ", "Seed ") + seed;
+    el("scope").textContent = region + " · " + period + t(" · 방식별 출발 요청 " + number(rows[0].requested) + t("대", "vehicles"), " · " + number(rows[0].requested) + " requests per policy");
     el("charts").replaceChildren(
-      chart(rows, "delay_per_request_s", "요청당 지체", "초", 2, false),
-      chart(rows, "arrived", "도착 차량", "대", 0, true),
-      chart(rows, "ssam_per_1000_vehicle_km", "SSAM 상충", "건 / 1,000 차량·km", 2, false)
+      chart(rows, "delay_per_request_s", t("요청당 지체", "Delay per request"), t("초", "s"), 2, false),
+      chart(rows, "arrived", t("도착 차량", "Arrivals"), t("대", "vehicles"), 0, true),
+      chart(rows, "ssam_per_1000_vehicle_km", t("SSAM 상충", "SSAM conflicts"), t("건 / 1,000 차량·km", "per 1,000 veh·km"), 2, false)
     );
-    table("efficiency", "교통 효율", rows, [
-      ["종료 시점의 차량 수 (대)", [
-        ["requested", "출발 요청"], ["not_departed", "미출발"], ["in_network", "운행 중"], ["arrived", "도착"]
+    table("efficiency", t("교통 효율", "Traffic efficiency"), rows, [
+      [t("종료 시점의 차량 수 (대)", "Vehicle counts at the end of the run"), [
+        ["requested", t("출발 요청", "Departure requests")], ["not_departed", t("미출발", "Not departed")], ["in_network", t("운행 중", "In network")], ["arrived", t("도착", "Arrived")]
       ]],
-      ["통행 시간과 주행 거리", [
-        ["delay_per_request_s", "요청당 지체 (초)", 2], ["vehicle_km", "총주행 거리 (차량·km)", 2],
-        ["mean_duration_s", "도착 차량 평균 통행 (초)", 2], ["mean_waiting_s", "도착 차량 평균 대기 (초)", 2]
+      [t("통행 시간과 주행 거리", "Travel time and distance"), [
+        ["delay_per_request_s", t("요청당 지체 (초)", "Delay per request (s)"), 2], ["vehicle_km", t("총주행 거리 (차량·km)", "Distance traveled (veh·km)"), 2],
+        ["mean_duration_s", t("도착 차량 평균 통행 (초)", "Mean trip time for arrivals (s)"), 2], ["mean_waiting_s", t("도착 차량 평균 대기 (초)", "Mean wait for arrivals (s)"), 2]
       ]]
     ]);
-    table("safety", "SSAM 상충과 SUMO 안전 지표", rows, [
-      ["SSAM · 주행 거리당 상충 (건 / 1,000 차량·km)", [
-        ["ssam_per_1000_vehicle_km", "전체", 2], ["rear_end_per_1000_vehicle_km", "추돌형", 2],
-        ["crossing_per_1000_vehicle_km", "교차형", 2], ["lane_change_per_1000_vehicle_km", "차로변경형", 2]
+    table("safety", t("SSAM 상충과 SUMO 안전 지표", "SSAM conflicts and SUMO safety measures"), rows, [
+      [t("SSAM · 주행 거리당 상충 (건 / 1,000 차량·km)", "SSAM · Conflicts per 1,000 vehicle-km"), [
+        ["ssam_per_1000_vehicle_km", t("전체", "Total"), 2], ["rear_end_per_1000_vehicle_km", t("추돌형", "Rear-end"), 2],
+        ["crossing_per_1000_vehicle_km", t("교차형", "Crossing"), 2], ["lane_change_per_1000_vehicle_km", t("차로변경형", "Lane change"), 2]
       ]],
-      ["SSAM · 상충 건수", [
-        ["ssam_conflicts", "전체"], ["rear_end", "추돌형"], ["crossing", "교차형"], ["lane_change", "차로변경형"]
+      [t("SSAM · 상충 건수", "SSAM · Conflict counts"), [
+        ["ssam_conflicts", t("전체", "Total")], ["rear_end", t("추돌형", "Rear-end")], ["crossing", t("교차형", "Crossing")], ["lane_change", t("차로변경형", "Lane change")]
       ]],
-      ["SSAM · 교차로 반경 30 m 이내 상충", [
-        ["j67_entries", "67번 실제 진입 (회)"], ["j67_rear_end_30m", "67번 추돌형 (건)"],
-        ["j67_rear_end_30m_per_1000_entries", "67번 추돌형 (건 / 진입 1,000회)", 2],
-        ["j299_crossing", "299번 교차형 (건)"], ["j302_crossing", "302번 교차형 (건)"]
+      [t("SSAM · 교차로 반경 30 m 이내 상충", "SSAM · Conflicts within 30 m of each junction"), [
+        ["j67_entries", t("67번 실제 진입 (회)", "Junction 67 entries")], ["j67_rear_end_30m", t("67번 추돌형 (건)", "Junction 67 rear-end conflicts")],
+        ["j67_rear_end_30m_per_1000_entries", t("67번 추돌형 (건 / 진입 1,000회)", "Junction 67 rear-end conflicts per 1,000 entries"), 2],
+        ["j299_crossing", t("299번 교차형 (건)", "Junction 299 crossing conflicts")], ["j302_crossing", t("302번 교차형 (건)", "Junction 302 crossing conflicts")]
       ]],
-      ["SUMO · 모의 충돌과 경고", [
-        ["collisions", "충돌 (건)"], ["teleports", "강제 이동 (건)"],
-        ["emergency_braking_warnings", "긴급제동 경고 (건)"],
-        ["emergency_braking_warnings_per_1000_vehicle_km", "긴급제동 경고 (건 / 1,000 차량·km)", 2]
+      [t("SUMO · 모의 충돌과 경고", "SUMO · Simulated collisions and warnings"), [
+        ["collisions", t("충돌 (건)", "Collisions")], ["teleports", t("강제 이동 (건)", "Teleports")],
+        ["emergency_braking_warnings", t("긴급제동 경고 (건)", "Emergency braking warnings")],
+        ["emergency_braking_warnings_per_1000_vehicle_km", t("긴급제동 경고 (건 / 1,000 차량·km)", "Emergency braking warnings per 1,000 vehicle-km"), 2]
       ]]
     ]);
-    table("upstream", "상류 예약과 진입 허가", rows, [
-      ["전체 신호 교차로", [
-        ["first_checkpoints", "첫 계획 (건)"], ["non_cv_checkpoints", "일반 차량 첫 계획 (건)"],
-        ["far_first_checkpoints", "60.96 m 밖 첫 계획 (건)"],
-        ["speed_commands", "CV 속도 명령 (건)"], ["far_advice", "그중 60.96 m 밖 (건)"],
-        ["max_advice_m", "가장 먼 속도 명령 (m)", 2], ["grants", "진입 허가 (건)"],
-        ["max_grant_m", "가장 먼 진입 허가 (m)", 2]
+    table("upstream", t("상류 예약과 진입 허가", "Upstream reservations and entry grants"), rows, [
+      [t("전체 신호 교차로", "All signalized junctions"), [
+        ["first_checkpoints", t("첫 계획 (건)", "First plans")], ["non_cv_checkpoints", t("일반 차량 첫 계획 (건)", "First plans for conventional vehicles")],
+        ["far_first_checkpoints", t("60.96 m 밖 첫 계획 (건)", "First plans beyond 60.96 m")],
+        ["speed_commands", t("CV 속도 명령 (건)", "CV speed commands")], ["far_advice", t("그중 60.96 m 밖 (건)", "Of these, beyond 60.96 m")],
+        ["max_advice_m", t("가장 먼 속도 명령 (m)", "Farthest speed command (m)"), 2], ["grants", t("진입 허가 (건)", "Entry grants")],
+        ["max_grant_m", t("가장 먼 진입 허가 (m)", "Farthest grant (m)"), 2]
       ]],
-      ["67번 교차로 · v75 양쪽 진입 차로", [
-        ["j67_v75_first", "첫 계획 (건)"], ["j67_v75_far", "그중 60.96 m 밖 (건)"],
-        ["j67_v75_max_m", "가장 먼 첫 계획 (m)", 2]
+      [t("67번 교차로 · v75 양쪽 진입 차로", "Junction 67 · Both incoming lanes of v75"), [
+        ["j67_v75_first", t("첫 계획 (건)", "First plans")], ["j67_v75_far", t("그중 60.96 m 밖 (건)", "Of these, beyond 60.96 m")],
+        ["j67_v75_max_m", t("가장 먼 첫 계획 (m)", "Farthest first plan (m)"), 2]
       ]]
     ]);
     const combined = rows.find(r => r.policy === "hybrid");
-    el("planning").textContent = "결합형은 차량별 계획을 총 " + number(combined.plans) +
-      "회 계산했습니다. 후속 차량은 " + number(combined.followers) + "회, 상류 연장 구간의 차량은 " +
-      number(combined.extended) + "회 반영했습니다. 다른 차로에 더 이른 요청이 있는데도 우선한 경우는 " +
-      number(combined.ahead_of_older) + "회입니다.";
-    el("replay").href = "index.html?demo=" + network + "_improved";
+    bullets(el("planning"), [
+      t("차량별 계획 " + number(combined.plans) + "회", "Vehicle plans computed · " + number(combined.plans)),
+      t("후속 차량 " + number(combined.followers) + "회", "Plans for following vehicles · " + number(combined.followers)),
+      t("상류 연장 구간 " + number(combined.extended) + "회", "Plans on upstream extensions · " + number(combined.extended)),
+      t("다른 차로의 선행 요청보다 우선 " + number(combined.ahead_of_older) + "회",
+        "Plans prioritized ahead of earlier requests in another lane · " + number(combined.ahead_of_older))
+    ]);
+    el("replay").href = "index.html?demo=" + network + "_improved" + (en ? "&lang=en" : "");
     for (const key of Object.keys(filters)) {
       for (const button of el(key).querySelectorAll("button")) {
         button.setAttribute("aria-pressed", filters[key] === button.dataset.value);
@@ -168,6 +172,7 @@
     render();
     if (["http:", "https:"].includes(window.location.protocol)) {
       const params = new URLSearchParams({...filters, reference: reference.value});
+      if (en) params.set("lang", "en");
       window.history.replaceState(null, "", "?" + params);
     }
   }
@@ -176,6 +181,10 @@
       button.onclick = () => { filters[key] = button.dataset.value; update(); };
     }
   }
+  setContext(params => {
+    for (const [key, value] of Object.entries(filters)) params.set(key, value);
+    params.set("reference", reference.value);
+  });
   reference.onchange = update;
   render();
 })();

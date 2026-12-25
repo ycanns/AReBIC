@@ -84,11 +84,18 @@ class ReplayTests(unittest.TestCase):
     def test_page_loads_matching_versions(self):
         docs = Path(__file__).parents[1] / "docs"
         html = (docs / "index.html").read_text(encoding="utf8")
-        for asset in ("style.css", "viewer.js", "demo.js", "comparison.js", "hour.js", "stream.js", "prior.js",
+        for asset in ("lang.js", "style.css", "viewer.js", "demo.js", "comparison.js", "hour.js", "stream.js", "prior.js",
                       "improved.js", "paired.js", "exits.js", "requests.js", "rse.js", "turns.js",
                       "indicators.js", "traffic.js", "traffic-data.js",
                       "vehicle-events.js", "vehicle-data.js", "vehicle-profile.js", "od-data.js", "od.js",
                       "od-map.js"):
+            version = hashlib.sha256((docs / asset).read_bytes()).hexdigest()[:12]
+            self.assertIn(f'"{asset}?v={version}"', html, asset)
+
+    def test_fourway_assets_match_shared_language_and_report(self):
+        docs = Path(__file__).parents[1] / "docs"
+        html = (docs / "fourway.html").read_text(encoding="utf8")
+        for asset in ("lang.js", "fourway.css", "fourway.js", "fourway-view.js"):
             version = hashlib.sha256((docs / asset).read_bytes()).hexdigest()[:12]
             self.assertIn(f'"{asset}?v={version}"', html, asset)
 

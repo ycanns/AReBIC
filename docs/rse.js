@@ -3,6 +3,7 @@
 // Geometry is prepared from the same SUMO lane lengths as the controller.
 // Keep the distance along the lane, even where its drawn length differs.
 (() => {
+  const {en, t} = window.AREBIC_LANG || {en: false, t: ko => ko};
   const finite = Number.isFinite;
   function valid(coverage) {
     return positive(coverage?.range_m) && Array.isArray(coverage.lanes) &&
@@ -43,12 +44,12 @@
   }
 
   function range(lanes, node) {
-    if (node?.priority) return "우선통행 · RSE 없음";
+    if (node?.priority) return t("우선통행 · RSE 없음", "Priority junction · No RSE");
     const lengths = lanes.filter(l => l.start && (!node || l.junction === node.id))
       .map(l => (l.length + l.offset).toFixed(2));
-    if (!lengths.length) return "해당 차로 없음";
+    if (!lengths.length) return t("해당 차로 없음", "No matching lanes");
     const max = Math.max(...lengths).toFixed(2), min = Math.min(...lengths).toFixed(2);
-    return (min === max ? max : node ? min + "–" + max : "최대 " + max) + " m";
+    return (min === max ? max : node ? min + "–" + max : t("최대 ", "Up to ") + max) + " m";
   }
 
   function validPlan(p) {
@@ -60,11 +61,13 @@
   function rows(cars, junction, tracking, follow) {
     const list = cars.filter(car => validPlan(car[10]) && car[10][0] === junction)
       .sort((a, b) => (a[10][3] || Infinity) - (b[10][3] || Infinity));
-    const turns = {L:"좌회전", R:"우회전", T:"직진", U:"유턴", "?":"미확정"};
+    const turns = {L:t("좌회전", "Left"), R:t("우회전", "Right"), T:t("직진", "Through"), U:t("유턴", "U-turn"), "?":t("미확정", "Unknown")};
     const pending = list.filter(c => !c[10][3]).length;
     const table = document.getElementById("requestRows");
     document.getElementById("requestScope").textContent =
-      !junction ? "신호 교차로를 선택하세요" :
+      !junction ? t("신호 교차로를 선택하세요", "Select a signalized junction") :
+      en ? (junction === "J" ? "Single junction" : "Junction " + junction) +
+        " · " + (list.length - pending) + " planned · " + pending + " held" :
       (junction === "J" ? "단일 교차로" : junction + "번 교차로") +
         " · 계획 " + (list.length - pending) + "대 · 보류 " + pending + "대";
     const body = list.map(car => {
@@ -73,12 +76,12 @@
       if (tracking === id) tr.classList.add("selected");
       const values = [p[3] || "–", id, turns[p[5]], p[1].toFixed(1), (speed * 3.6).toFixed(1),
         finite(acceleration) ? acceleration.toFixed(2) : "–", p[2], p[4] ?? "–",
-        !p[3] ? "보류" : granted ? "허가" : "계획"];
+        !p[3] ? t("보류", "Held") : granted ? t("허가", "Granted") : t("계획", "Planned")];
       values.forEach((value, i) => {
         const cell = document.createElement("td");
         if (i === 1) {
           const button = document.createElement("button");
-          button.textContent = (cv ? "CV " : "일반 ") + id;
+          button.textContent = (cv ? "CV " : t("일반 ", "Non-CV ")) + id;
           button.onclick = () => follow(id);
           cell.append(button);
         } else cell.textContent = value;

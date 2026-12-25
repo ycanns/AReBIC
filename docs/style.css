@@ -495,3 +495,45 @@ pre { overflow-x: auto; color: #dafffa; background: #10333f; padding: 14px; bord
   #odList { padding-inline: 8px }
   .odScroll { max-height: 158px }
 }
+
+/* Korean and English share the same controls and playback data. */
+#languageSwitch { display: inline-flex; align-items: center; padding: 7px 11px; font-size: 13px; line-height: 1.25; border-radius: 7px; border: 1px solid #bed8d8; color: var(--teal); white-space: nowrap }
+.notes { padding-left: 1.35em; margin: 9px 0 0; font-size: 13px; line-height: 1.6; color: var(--muted); word-break: keep-all; overflow-wrap: anywhere }
+.notes li + li { margin-top: 3px }
+.notes li::marker { color: #31847f }
+.notes:lang(en) { word-break: normal }
+.guide h3 { color: #173e49; font-size: 15px; margin: 18px 0 4px }
+.guide .notes { font-size: 14px; line-height: 1.7; margin: 4px 0 10px }
+#requestPanel .notes, #odNote .notes, aside .notes { font-size: 12px; margin-top: 6px; line-height: 1.5 }
+#requestPanel .notes li + li, #odNote .notes li + li, aside .notes li + li { margin-top: 1px }
+#vehiclePanel .notes { font-size: 11px; margin: 4px 0 }
+.requestScroll:lang(en):has(tbody:empty)::after { content: "No current reservations" }
+:lang(en) #requestScroll table { min-width: 785px }
+:lang(en) #visitEvents span { font-size: 11px }
+:lang(en) #odTip span { font-size: 11px }
+:lang(en) .odScroll table { min-width: 310px }
+:lang(en) .odScroll th { font-size: 11px }
+:lang(en) #odTools { gap: 7px }
+:lang(en) .odTotals { gap: 9px }
+:lang(en) .networks button { font-size: 13px }
+:lang(en) .policyTables th, :lang(en) .studyTable th { word-break: normal }
+@media (max-width: 750px) {
+  nav { gap: 10px; font-size: 12px }
+  .repoLink { display: none }
+  #languageSwitch { padding: 6px 8px; font-size: 12px }
+}
+@media (max-width: 570px) {
+  nav { height: auto; min-height: 56px; flex-wrap: wrap; padding-block: 11px; gap: 9px }
+  nav .brand { flex: 1 0 calc(100% - 95px); letter-spacing: -.55px }
+  nav .fourwayLink { order: 2; margin-right: auto }
+  nav #open { order: 3; padding: 7px 10px }
+  :lang(en) .networks button { font-size: 12px; line-height: 1.2; padding-inline: 4px; white-space: normal }
+  :lang(en) .networks svg { display: none }
+  :lang(en) #odTools button, :lang(en) #odMode { padding-inline: 4px }
+  :lang(en) .odTotals { gap: 2px; flex-wrap: wrap }
+  :lang(en) #odTools label { font-size: 11px }
+}
+html:lang(en) #example { max-width: min(320px, 78vw) }
+@media (max-width: 680px) {
+  html:lang(en) .config, html:lang(en) #example { width: 100%; max-width: 100% }
+}

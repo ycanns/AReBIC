@@ -98,7 +98,7 @@ python -m arebic.ssam
 
 - `runs/`는 로컬 실험 폴더다. 서로 다른 실험은 별도 출력 경로를 쓴다. 원본 연구 폴더, .mat, .inp, DLL, 논문, 개인 경로, 가상환경, 원본 로그를 커밋하지 않는다.
 - 공개 저장소와 GitHub Pages에는 웹 뷰어의 재생·비교에 필요한 자산만 실험 결과로 포함한다. 별도 분석표와 원본 자료를 공개하거나 다운로드 버튼·링크를 추가하지 않는다. 과거 버전의 자료 링크도 같은 원칙을 따른다. 저장소의 `docs/`를 대상으로 생성한 별도 CSV와 `67-variants.js`는 `runs/public-tables/`에만 보관한다. 별도 로컬 경로로 지정한 실험 출력은 해당 경로에 둔다.
-- 기존 단일 교차로 5개 예제, 요청 순서 3개, 결합형 2개 예제와 McT7F9 표는 `python -m arebic.examples`로 갱신한다. 화면 코드나 스타일만 변경한 경우 `python -m arebic.examples --assets-only`로 HTML의 22개 파일 버전을 갱신한다. 예제 수치를 손으로 편집하지 않는다.
+- 기존 단일 교차로 5개 예제, 요청 순서 3개, 결합형 2개 예제와 McT7F9 표는 `python -m arebic.examples`로 갱신한다. 화면 코드나 스타일만 변경한 경우 `python -m arebic.examples --assets-only`로 주행 뷰어 23개와 4종 비교 화면 4개 자산의 버전을 갱신한다. 예제 수치를 손으로 편집하지 않는다.
 - 고정·최적화 신호를 포함한 3종 비교 자료를 별도로 갱신할 때는 README의 libsumo 1.29.0 명령을 새 출력 폴더에서 실행한 뒤 `python -m arebic.hourly --root runs/hour`로 만든다. 수요 100%, CV 50%, 3,600초, 0.5초 간격, 시드 1~3, 두 도로망과 세 방식의 18개 결과를 확인한다. 각 시드마다 기본 후보 6개를 같은 실행 환경에서 검증한다. 충돌·강제 이동 때문에 전부 탈락한 경우만 추가 8개를 모두 기록한다. SSAM 단독 분석에서 비워 둔 SSM 필드를 0으로 채우지 않는다.
 - `docs/hour.js`와 `docs/tracks/`에는 시드 1의 모든 차량 표본을 유지한다. v76의 7,200개 시점별 차로별 저속열·정지 대수, 302번 확대, 신호 교차로 수, 선택한 차량의 속도·허가, 분 경계 탐색, 시각과 확대 위치를 유지한 정책 전환, 충돌 직전 이동과 시드 합산 전환을 확인한다. 뷰어의 실행별 수치와 합계를 README 및 해당 로컬 실험 결과와 대조한다. `python -m unittest tests.test_examples tests.test_hourly -v`, `node --check docs/stream.js`, `node tests/check_stream.js`로 색인과 600개 분 단위 주행 기록을 확인한다. Node 22 이상을 권장한다.
 - VA 주행 기록을 갱신하면 같은 실행의 FCD로 `arebic.indicators`와 `arebic.traffic`을 실행한다. 이어서 같은 실행 루트를 지정해 `arebic.vehicle_events`와 `arebic.endpoints`를 실행하고 자산 버전을 갱신한다. 아카이브와 보정망은 각자의 60개 조각 해시 묶음으로 식별한다. 재생 자료의 원본 차로 이력과 점등 기록을 구분한다.
@@ -108,3 +108,9 @@ python -m arebic.ssam
 - `docs/od.js`와 `docs/od-map.js`를 수정하면 `python -m unittest tests.test_endpoints -v`와 `node tests/check_od.js`를 실행한다. 로컬 서버에서 `tests/check_od.html`을 열어 OD 수요 표시 전환, 전체 보기, 지점별 표, 확대·되감기, 점선 전체 수요·실선 누적 배정·내부 실제 대수를 확인한다.
 - GitHub Pages는 `main`의 `/docs`에서 배포된다. 공개 링크는 `https://ycanns.github.io/AReBIC/`을 사용하고 내부 파일은 상대 경로와 오프라인 열기를 유지한다. `node --check docs/viewer.js` 후 브라우저에서 세 도로망과 20개 예제 전환, 재생·탐색, 확대, 상충 이동, McT7F9 비교표, 두 VA 비교 링크와 로컬 JSON 열기를 확인한다. 별도 결과표가 배포 대상에 포함되지 않고 화면에 다운로드 기능이 없는지 점검한다. 사용자가 선택한 파일은 브라우저 밖으로 보내지 않는다.
 - 변경 파일과 `git diff --cached --check`를 검토한다. 실제 실행 결과와 추정치를 구분하고, VISSIM 수치 재현이나 실도로 안전을 근거 없이 주장하지 않는다.
+
+
+## 공개 안내와 언어
+
+- 공개 뷰어와 비교 페이지, 한국어 README와 [English README](README.en.md)의 설명은 개조식으로 작성한다. 표·수치·코드·기술적 한계는 두 언어에서 일치시킨다.
+- 한국어가 기본이며 영어는 `?lang=en`으로 연다. `docs/lang.js`와 각 페이지의 번역, 접근성 레이블, 재생 시각·선택 차량·비교 조건을 함께 확인한다. 로컬 파일의 이름이나 내용은 언어 전환 링크에 넣지 않는다.

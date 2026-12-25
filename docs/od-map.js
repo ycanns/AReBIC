@@ -1,10 +1,12 @@
 "use strict";
 
 (() => {
+  const {en, t, bullets} = window.AREBIC_LANG;
   const palette = {O: "#ffb45b", D: "#55d6ff"};
-  const fmt = n => n.toLocaleString("ko-KR");
+  const fmt = n => n.toLocaleString(t("ko-KR", "en-US"));
   const name = p => {
     const arm = /^([NESW])_(in|out)$/.exec(p.id);
+    if (en && arm) return {N:"North", E:"East", S:"South", W:"West"}[arm[1]];
     return arm ? ({N:"북", E:"동", S:"남", W:"서"})[arm[1]] + "쪽" : p.id;
   };
 
@@ -64,9 +66,9 @@
       const div = document.createElement("div"), table = document.createElement("table");
       div.className = "odScroll";
       div.tabIndex = 0;
-      table.createCaption().textContent = title + " " + points.length + "곳";
+      table.createCaption().textContent = title + t(" " + points.length + "곳", " (" + points.length + ")");
       const header = table.createTHead().insertRow();
-      for (const text of ["지점", "전체", "누적 배정", action, pending]) {
+      for (const text of [t("지점", "Location"), t("전체", "Total"), t("누적 배정", "Assigned"), action, pending]) {
         const th = document.createElement("th");
         th.scope = "col";
         th.textContent = text;
@@ -79,7 +81,7 @@
         th.scope = "row";
         button.type = "button";
         button.textContent = name(point);
-        button.title = title + " " + point.id + " 확대";
+        button.title = t(title + " " + point.id + " 확대", "Zoom to " + point.id);
         button.onclick = () => {
           if (mode.value !== "both") mode.value = point.kind;
           pinned = point;
@@ -120,9 +122,12 @@
         return;
       }
       if (["both", "O", "D", "off"].includes(initialMode)) mode.value = initialMode;
-      el("odTables").replaceChildren(table("O", "출발지", "출발", "대기"), table("D", "도착지", "도착", "미도착"));
-      el("odNote").textContent = "전체 수요 " + fmt(data.total) + "대 · 지점 이름을 누르면 확대됩니다. " +
-        "누적 배정은 현재까지 출발 요청 시각이 된 차량입니다. 미도착에는 출발 대기와 운행 중인 차량이 모두 포함됩니다.";
+      el("odTables").replaceChildren(table("O", t("출발지", "Origins"), t("출발", "Departed"), t("대기", "Waiting")), table("D", t("도착지", "Destinations"), t("도착", "Arrived"), t("미도착", "Pending")));
+      bullets(el("odNote"), [
+        t("전체 수요 " + fmt(data.total) + "대 · 지점 이름을 눌러 확대", "Total demand of " + fmt(data.total) + " vehicles · Select a location to zoom in"),
+        t("누적 배정은 현재까지 출발 요청 시각이 된 차량 수", "Assigned demand counts departure requests due by the current time"),
+        t("미도착은 출발 대기와 운행 중인 차량의 합계", "Outstanding arrivals include vehicles waiting to depart and those still in transit")
+      ]);
     }
 
     function update(frame) {
@@ -135,9 +140,9 @@
           departed += p.actual;
         } else arrived += p.actual;
       }
-      el("odDue").textContent = fmt(requested) + "대";
-      el("odOut").textContent = fmt(departed) + "대";
-      el("odIn").textContent = fmt(arrived) + "대";
+      el("odDue").textContent = fmt(requested) + t("대", "");
+      el("odOut").textContent = fmt(departed) + t("대", "");
+      el("odIn").textContent = fmt(arrived) + t("대", "");
       fillTable();
       showTip();
     }
@@ -162,7 +167,7 @@
       }
       key.hidden = !data || mode.value === "off";
       const note = key.querySelector("small");
-      const hint = bubbles.length ? "원 안은 실제 / 누적 배정 대수" : "전체 보기로 출발지와 도착지를 확인하세요.";
+      const hint = bubbles.length ? t("원 안은 실제 / 누적 배정 대수", "Actual / assigned vehicles") : t("전체 보기로 출발지와 도착지를 확인하세요.", "Fit the network to see origins and destinations");
       if (note.textContent !== hint) note.textContent = hint;
       showTip();
     }
@@ -175,11 +180,11 @@
       const origin = p.kind === "O";
       tip.classList.toggle("pinned", !hover && !!pinned);
       tip.style.setProperty("--od-color", palette[p.kind]);
-      el("odName").textContent = (origin ? "출발지 " : "도착지 ") + name(p);
-      el("odNumbers").textContent = (origin ? "출발 " : "도착 ") + fmt(p.actual) +
-        " / 누적 배정 " + fmt(p.due) + "대";
-      el("odRemainder").textContent = (origin ? "출발 대기 " : "미도착 ") + fmt(p.due - p.actual) +
-        "대 · 전체 수요 " + fmt(p.total) + "대";
+      el("odName").textContent = (origin ? t("출발지 ", "Origin ") : t("도착지 ", "Destination ")) + name(p);
+      el("odNumbers").textContent = (origin ? t("출발 ", "Departed ") : t("도착 ", "Arrived ")) + fmt(p.actual) +
+        t(" / 누적 배정 ", " / assigned ") + fmt(p.due) + t("대", "");
+      el("odRemainder").textContent = (origin ? t("출발 대기 ", "Waiting ") : t("미도착 ", "Pending ")) + fmt(p.due - p.actual) +
+        t("대 · 전체 수요 ", " · Total ") + fmt(p.total) + t("대", "");
       tip.style.left = Math.max(5, Math.min(width - 219, width/2 + x - 107)) + "px";
       tip.style.top = Math.max(4, Math.min(height - 94,
         height/2 + y + (height/2 + y > r + 98 ? -r - 94 : r + 5))) + "px";
@@ -233,7 +238,7 @@
           label(p.actual, -7);
           label(p.due, 7);
           c.fillRect(x - r * .6, y - .5, r * 1.2, 1);
-        } else label(p.kind === "O" ? "출" : "도", 0);
+        } else label(p.kind === "O" ? t("출", "O") : t("도", "D"), 0);
       }
       c.restore();
     }

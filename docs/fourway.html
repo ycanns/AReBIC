@@ -3,14 +3,15 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>VA 제어 4종 비교 · SUMO + AReBIC</title>
-  <link rel="stylesheet" href="fourway.css">
-  <script defer src="fourway.js"></script>
-  <script defer src="fourway-view.js"></script>
+  <title data-en="Four VA policies · SUMO + AReBIC">VA 제어 4종 비교 · SUMO + AReBIC</title>
+  <link rel="stylesheet" href="fourway.css?v=285c45e6b67f">
+  <script defer src="lang.js?v=d8b2e63eb43f"></script>
+  <script defer src="fourway.js?v=cdb732b01eff"></script>
+  <script defer src="fourway-view.js?v=d0983c6f1bf8"></script>
 </head>
 <body>
   <header>
-    <nav aria-label="프로젝트">
+    <nav aria-label="프로젝트" data-en-aria-label="Project">
       <a class="brand" href="index.html">
         <svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true">
           <rect width="32" height="32" rx="8" fill="#0c343d"/>
@@ -19,80 +20,121 @@
         </svg>
         SUMO + AReBIC
       </a>
-      <a href="index.html">주행 뷰어</a>
-      <a href="https://github.com/ycanns/AReBIC">GitHub ↗</a>
+      <a href="index.html" data-en="Replay">주행 뷰어</a>
+      <a id="languageSwitch" href="?lang=en" lang="en">English</a>
+      <a class="repoLink" href="https://github.com/ycanns/AReBIC">GitHub ↗</a>
     </nav>
   </header>
   <main>
     <div class="intro">
-      <h1>VA 제어 4종 비교</h1>
-      <p>1시간 · 0.5초 간격 · 원래 수요 100% · 커넥티드 차량(CV) 50% · 시드 1–3</p>
+      <h1 data-en="Four VA control policies">VA 제어 4종 비교</h1>
+      <p data-en="1 hour · 0.5 s steps · 100% of original demand · 50% connected vehicles (CVs) · Seeds 1–3">1시간 · 0.5초 간격 · 원래 수요 100% · 커넥티드 차량(CV) 50% · 시드 1–3</p>
     </div>
-    <noscript>실험 결과를 비교하려면 JavaScript를 켜세요.</noscript>
-    <p id="error" role="alert" hidden>실험 결과를 불러오지 못했습니다. 페이지를 새로고침해 주세요.</p>
+    <noscript>실험 결과를 비교하려면 JavaScript를 켜세요. · Enable JavaScript to compare results.</noscript>
+    <p id="error" role="alert" hidden data-en="Could not load the results. Reload the page.">실험 결과를 불러오지 못했습니다. 페이지를 새로고침해 주세요.</p>
     <div id="report" hidden>
       <div class="filters">
-        <div role="group" aria-label="도로망" id="network">
-          <button data-value="va" aria-pressed="true">VA 전체망</button>
-          <button data-value="district" aria-pressed="false">VA 부분망</button>
+        <div role="group" aria-label="도로망" data-en-aria-label="Network" id="network">
+          <button data-value="va" aria-pressed="true" data-en="Full VA network">VA 전체망</button>
+          <button data-value="district" aria-pressed="false" data-en="VA subnetwork">VA 부분망</button>
         </div>
-        <div role="group" aria-label="실험 시드" id="seed">
-          <button data-value="all" aria-pressed="true">시드 합산</button>
-          <button data-value="1" aria-pressed="false">시드 1</button>
-          <button data-value="2" aria-pressed="false">시드 2</button>
-          <button data-value="3" aria-pressed="false">시드 3</button>
+        <div role="group" aria-label="실험 시드" data-en-aria-label="Simulation seed" id="seed">
+          <button data-value="all" aria-pressed="true" data-en="Pooled">시드 합산</button>
+          <button data-value="1" aria-pressed="false" data-en="Seed 1">시드 1</button>
+          <button data-value="2" aria-pressed="false" data-en="Seed 2">시드 2</button>
+          <button data-value="3" aria-pressed="false" data-en="Seed 3">시드 3</button>
         </div>
       </div>
       <section class="overview" aria-labelledby="scope">
         <div class="summary">
           <h2 id="scope" aria-live="polite"></h2>
-          <label>결합형과 비교할 기준
+          <label><span data-en="Compare Hybrid with">결합형과 비교할 기준</span>
             <select id="reference">
-              <option value="arebic">기존형</option>
-              <option value="improved" selected>협력형</option>
-              <option value="orchestrate">요청 순서형</option>
+              <option value="arebic" data-en="Baseline">기존형</option>
+              <option value="improved" selected data-en="Cooperative">협력형</option>
+              <option value="orchestrate" data-en="Request order">요청 순서형</option>
             </select>
           </label>
         </div>
         <div id="charts"></div>
-        <p>각 막대는 0부터 해당 지표의 최댓값까지 표시합니다. 시드 합산 시 지체는 전체 출발 요청 수로, 상충은 총주행 거리로 나눕니다.</p>
+        <ul class="notes">
+          <li data-en="Each chart runs from zero to the highest value among the four policies.">지표별 막대 범위는 0부터 네 방식 중 최댓값까지</li>
+          <li data-en="Pooled rates use total delay divided by all requests and total conflicts divided by distance traveled.">시드 합산 시 총지체는 출발 요청 수, 상충 건수는 총주행 거리로 나누어 계산</li>
+        </ul>
       </section>
       <details>
-        <summary>네 가지 방식은 어떻게 다른가요?</summary>
+        <summary data-en="How the four policies work">네 가지 방식은 어떻게 다른가요?</summary>
         <dl>
-          <dt>기존형</dt><dd>마지막 진입 차로에서 속도와 경로를 관측해 차량별 통과 시각을 계획합니다.</dd>
-          <dt>협력형</dt><dd>차량 군집과 인접 교차로의 대기열을 반영해 상충 구간의 예약과 접근 속도를 조정합니다. 주행 뷰어의 ‘개선 AReBIC’입니다.</dd>
-          <dt>요청 순서형</dt><dd>정지선에서 최대 91.44 m 전부터 후속 차량까지 최초 요청과 가감속을 기록합니다. 차로 안에서는 앞차를 먼저, 차로 사이에서는 먼저 요청한 차량을 우선합니다.</dd>
-          <dt>결합형</dt><dd>차량별 상류 요청을 유지하면서 상충 구간을 점유할 시간과 인접 교차로의 대기열을 고려해 순서와 접근 속도를 조정합니다. 서로 다른 진출 차로를 이용하고 차체 궤적과 예약 격자가 분리된 좌·우회전의 병행도 허용합니다.</dd>
+          <dt data-en="Baseline">기존형</dt><dd><ul class="notes">
+          <li data-en="Schedule each crossing from speed and path observations in the final approach lane.">최종 진입 차로에서 차량별 속도와 경로를 관측해 통과 시각 계획</li>
+        </ul></dd>
+          <dt data-en="Cooperative">협력형</dt><dd><ul class="notes">
+          <li data-en="Adjust conflict-zone reservations and approach speeds to platoons and queues at nearby junctions.">차량 군집과 이웃 교차로 대기열에 따라 상충 구간 예약과 접근 속도 조정</li>
+          <li data-en="Shown as improved AReBIC in the replay viewer.">주행 뷰어의 개선 AReBIC에 해당</li>
+        </ul></dd>
+          <dt data-en="Request order">요청 순서형</dt><dd><ul class="notes">
+          <li data-en="Track first requests and acceleration for all vehicles, including followers, up to 91.44 m upstream.">정지선에서 최대 91.44 m 전부터 후속 차량을 포함해 최초 요청과 가감속 기록</li>
+          <li data-en="Keep lane order and prioritize earlier requests across lanes.">같은 차로에서는 앞차, 다른 차로 사이에서는 먼저 요청한 차량 우선</li>
+        </ul></dd>
+          <dt data-en="Hybrid">결합형</dt><dd><ul class="notes">
+          <li data-en="Retain upstream requests and adjust order and speed using occupancy times and nearby queues.">상류 요청을 유지하며 상충 구간 점유 시간과 이웃 교차로 대기열에 따라 순서와 속도 조정</li>
+          <li data-en="Allow concurrent left and right turns when exit lanes, vehicle paths and reserved cells are separate.">진출 차로, 차체 궤적, 예약 격자가 모두 분리된 좌·우회전은 동시 진입 허용</li>
+        </ul></dd>
         </dl>
-        <p>네 방식 모두 일반 차량을 관측하고 CV에만 목표 속도를 전송합니다. 같은 망과 시드에서 도로망, 수요, SUMO 설정 파일을 대조했습니다. 결합형은 여러 규칙을 함께 바꿨으므로 각 규칙의 효과를 따로 추정할 수는 없습니다.</p>
+        <ul class="notes">
+          <li data-en="All four policies observe conventional vehicles and send target speeds only to CVs.">네 방식 모두 일반 차량을 관측하고 CV에만 목표 속도 전송</li>
+          <li data-en="Network, demand and SUMO settings match across policies for each network and seed.">같은 망과 시드에서 도로망·수요·SUMO 설정 파일 일치 확인</li>
+          <li data-en="The hybrid changes several rules together, so their individual effects cannot be isolated.">결합형은 여러 규칙을 함께 변경해 개별 효과 분리 불가</li>
+        </ul>
       </details>
       <section aria-labelledby="traffic">
-        <h2 id="traffic">교통 효율</h2>
+        <h2 id="traffic" data-en="Traffic efficiency">교통 효율</h2>
         <div id="efficiency"></div>
-        <p>요청당 지체에는 출발 전 대기, 운행 중인 차량의 시간 손실과 종료 시점까지 미출발 차량이 기다린 시간도 포함합니다. 평균 통행·대기 시간은 도착 차량만으로 계산합니다.</p>
+        <ul class="notes">
+          <li data-en="Delay includes launch queues, time lost in traffic and waiting by vehicles still unable to depart at the end.">요청당 지체에 출발 전 대기, 운행 중 시간 손실, 종료 시 미출발 차량의 대기 포함</li>
+          <li data-en="Mean travel and waiting times cover arrivals only.">평균 통행·대기 시간은 도착 차량 기준</li>
+        </ul>
       </section>
       <section aria-labelledby="conflicts">
-        <h2 id="conflicts">SSAM 상충과 SUMO 안전 지표</h2>
-        <p>SSAM 분석 기준은 TTC 1.5초와 PET 5초입니다. 주행 거리당 상충과 실제 모의 충돌은 별도로 셉니다. 상충 건수만으로 실도로 사고 위험을 판단할 수 없습니다.</p>
+        <h2 id="conflicts" data-en="SSAM conflicts and SUMO safety measures">SSAM 상충과 SUMO 안전 지표</h2>
+        <ul class="notes">
+          <li data-en="SSAM thresholds are 1.5 s for TTC and 5 s for PET.">SSAM 기준은 TTC 1.5초, PET 5초</li>
+          <li data-en="Conflict rates and simulated collisions are counted separately.">거리당 상충과 SUMO 모의 충돌을 따로 집계</li>
+          <li data-en="Conflict counts alone cannot establish real-world crash risk.">상충 건수만으로 실도로 사고 위험 판단 불가</li>
+        </ul>
         <div id="safety"></div>
-        <p>교차로별 상충은 최소 PET 좌표가 해당 교차로 중심에서 반경 30 m 이내에 있는 사건입니다. 도로망 전체 상충에 이미 포함됩니다.</p>
+        <ul class="notes">
+          <li data-en="Junction counts use the minimum PET location within 30 m of the junction center.">최소 PET 지점이 교차로 중심에서 30 m 이내인 상충만 집계</li>
+          <li data-en="These events are included in the network totals.">도로망 전체 상충 건수에 이미 포함</li>
+        </ul>
       </section>
       <section aria-labelledby="requests">
-        <h2 id="requests">상류 예약과 진입 허가</h2>
+        <h2 id="requests" data-en="Upstream reservations and entry grants">상류 예약과 진입 허가</h2>
         <div id="upstream"></div>
-        <p>거리는 정지선까지 차로를 따라 잽니다. 첫 계획은 통과 시각을 처음 계산한 기록입니다. 실제 진입 허가는 최종 접근 차로의 선두에만 내립니다. 허가 후보 거리는 기존형·요청 순서형 30.48 m, 협력형·결합형 38 m입니다.</p>
+        <ul class="notes">
+          <li data-en="Distances follow the lane to the stop line.">차로를 따라 정지선까지 거리 측정</li>
+          <li data-en="The first plan is the first estimate of a crossing time.">첫 계획은 차량의 통과 시각을 처음 계산한 시점</li>
+          <li data-en="Only the lead vehicle in the final approach lane can receive a grant.">최종 접근 차로의 선두만 허가 대상</li>
+          <li data-en="Eligibility distance is 30.48 m for Baseline and Request order, 38 m for Cooperative and Hybrid.">허가 후보 거리 · 기존형과 요청 순서형 30.48 m, 협력형과 결합형 38 m</li>
+        </ul>
         <details>
-          <summary>결합형이 처리한 예약과 순서 변경</summary>
-          <p id="planning"></p>
-          <p>0.5초마다 다시 계산한 횟수로, 한 차량도 여러 번 집계됩니다. 후속 차량과 상류 연장 구간 차량은 서로 겹칠 수 있습니다. 순서 변경은 각 차로에서 지금 계획할 수 있는 요청 사이의 비교이며 실제 추월을 뜻하지 않습니다.</p>
+          <summary data-en="Hybrid reservations and changes in order">결합형이 처리한 예약과 순서 변경</summary>
+          <div id="planning"></div>
+          <ul class="notes">
+          <li data-en="Plans are recomputed every 0.5 s, so each vehicle can count multiple times.">0.5초마다 재계산하며 한 차량도 여러 번 집계</li>
+          <li data-en="A following vehicle can also be on an upstream extension.">후속 차량과 상류 연장 구간 차량은 중복 가능</li>
+          <li data-en="Reordering compares eligible requests across lanes and does not imply physical overtaking.">순서 변경은 계획 가능한 차로별 요청 간 비교이며 실제 추월과 구분</li>
+        </ul>
         </details>
       </section>
       <footer>
-        <h2>개별 차량을 살펴보려면</h2>
-        <p>주행 뷰어에서 <a id="replay" href="index.html?demo=va_improved">기존형·협력형 시드 1</a>의 1시간 기록을 재생할 수 있습니다.
-          <a href="index.html?demo=va_hybrid&amp;junction=busy">전체망 결합형</a>과 <a href="index.html?demo=district_hybrid&amp;junction=busy">부분망 결합형</a>은 CV 50%, 요청 순서 예제는 CV 100%로 각각 120초간 실행한 별도 기록입니다.</p>
-        <a href="https://github.com/ycanns/AReBIC/blob/main/MODEL.md">모형과 실험 조건 ↗</a>
+        <h2 data-en="Follow individual vehicles">개별 차량을 살펴보려면</h2>
+        <ul class="notes">
+          <li><a id="replay" href="index.html?demo=va_improved" data-en="Baseline and Cooperative · Seed 1 · 1 hour">기존형·협력형 시드 1 · 1시간</a></li>
+          <li><a href="index.html?demo=va_hybrid&amp;junction=busy" data-en="Hybrid · Full VA network">전체망 결합형</a> · <a href="index.html?demo=district_hybrid&amp;junction=busy" data-en="Hybrid · VA subnetwork">부분망 결합형</a></li>
+          <li data-en="Separate 120 s examples with 50% CVs for Hybrid and 100% for Request order">별도 120초 예제의 CV 비율은 결합형 50%, 요청 순서형 100%</li>
+        </ul>
+        <a href="https://github.com/ycanns/AReBIC/blob/main/MODEL.md" data-en="Model and experiment settings (Korean) ↗">모형과 실험 조건 ↗</a>
       </footer>
     </div>
   </main>

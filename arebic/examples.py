@@ -25,12 +25,19 @@ def _comparison(report):
 
 def version_assets():
     """Keep prior GitHub Pages caches from mixing files across releases."""
-    index = Path("docs/index.html")
+    _version_page("index.html", (
+        "lang.js", "style.css", "viewer.js", "demo.js", "comparison.js", "stream.js", "hour.js",
+        "prior.js", "improved.js", "paired.js", "exits.js", "requests.js", "turns.js", "indicators.js",
+        "rse.js", "traffic.js", "traffic-data.js", "vehicle-events.js", "vehicle-data.js",
+        "vehicle-profile.js", "od-data.js", "od.js", "od-map.js",
+    ))
+    _version_page("fourway.html", ("lang.js", "fourway.css", "fourway.js", "fourway-view.js"))
+
+
+def _version_page(page, names):
+    index = Path(__file__).resolve().parents[1] / "docs" / page
     html = index.read_text(encoding="utf8")
-    for name in ("style.css", "viewer.js", "demo.js", "comparison.js", "stream.js", "hour.js", "prior.js",
-                 "improved.js", "paired.js", "exits.js", "requests.js", "turns.js", "indicators.js", "rse.js",
-                 "traffic.js", "traffic-data.js", "vehicle-events.js", "vehicle-data.js", "vehicle-profile.js",
-                 "od-data.js", "od.js", "od-map.js"):
+    for name in names:
         version = hashlib.sha256((index.parent / name).read_bytes()).hexdigest()[:12]
         pattern = '"' + re.escape(name) + r'(?:\?v=[0-9a-f]+)?"'
         html, count = re.subn(pattern, f'"{name}?v={version}"', html)

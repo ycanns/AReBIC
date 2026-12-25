@@ -177,6 +177,9 @@ def publish(report, output):
     with staged_export(output, "fourway.js") as stage:
         stops.save(report["runs"], stage / "fourway.csv")
         (stage / "fourway.js").write_text("window.AREBIC_FOURWAY=" + data + ";\n", encoding="utf8")
+    if Path(output).resolve() == Path(__file__).resolve().parents[1] / "docs":
+        from .examples import version_assets
+        version_assets()
 
 
 def _simulate(spec):

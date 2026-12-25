@@ -14,7 +14,7 @@ class PublicTablesTests(unittest.TestCase):
         for name in ("index.html", "fourway.html", "viewer.js", "fourway-view.js"):
             text = (docs / name).read_text(encoding="utf8")
             self.assertNotRegex(text, r"(?i)\bdownload\b|createObjectURL|\.csv\b|67-variants\.js")
-        for name in ("README.md", "MODEL.md", "AGENTS.md", "VA302.md"):
+        for name in ("README.md", "README.en.md", "MODEL.md", "AGENTS.md", "VA302.md"):
             text = (docs.parent / name).read_text(encoding="utf8")
             self.assertNotRegex(text, r"(?i)\]\([^)]*\.(?:csv|zip|json)\b")
 

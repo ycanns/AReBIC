@@ -1,6 +1,7 @@
 "use strict";
 
 (() => {
+  const {t, bullets} = window.AREBIC_LANG || {t: ko => ko};
   // Only differentiate adjacent observations of the same continuous trip.
   // A replay's SUMO acceleration takes precedence, including a recorded zero.
   function samples(frames, points) {
@@ -31,10 +32,10 @@
     return result;
   }
 
-  const names = ["통신 시작", "진입 허가", "실제 진입"];
+  const names = [t("통신 시작", "Contact"), t("진입 허가", "Granted"), t("실제 진입", "Entered")];
   const colors = ["#1c73bc", "#ae5904", "#8044b1"];
-  const fmt = t => Number(t.toFixed(3)) + "초";
-  const label = junction => junction === "J" ? "단일 교차로" : junction + "번 교차로";
+  const fmt = seconds => Number(seconds.toFixed(3)) + t("초", " s");
+  const label = junction => junction === "J" ? t("단일 교차로", "Single junction") : t(junction + "번 교차로", "Junction " + junction);
   const symbol = ["●", "▲", "◆"];
   const last = a => a[a.length - 1];
 
@@ -49,7 +50,7 @@
     function place() {
       const inline = compact.matches || expanded;
       wide.hidden = compact.matches;
-      wide.textContent = expanded ? "오른쪽에 표시" : "넓게 보기";
+      wide.textContent = expanded ? t("오른쪽에 표시", "Side panel") : t("넓게 보기", "Expand");
       wide.setAttribute("aria-expanded", expanded);
       if (inline) el("controls").after(panel);
       else document.querySelector("aside").prepend(panel);
@@ -66,7 +67,7 @@
     }).observe(plot);
 
     const time = frame => record.frames[frame][0];
-    const eventName = type => type === 0 && !cv ? "최초 검지" : names[type];
+    const eventName = type => type === 0 && !cv ? t("최초 검지", "Detected") : names[type];
     function clear() {
       panel.hidden = true;
       record = chart = preview = null;
@@ -88,9 +89,9 @@
       el("visitTools").hidden = true;
       el("sampleSpeed").textContent = el("sampleAcceleration").textContent = "–";
       el("sampleTime").textContent = fmt(time(frame));
-      el("profileSource").textContent = "차량 기록을 읽는 중…";
+      el("profileSource").textContent = t("차량 기록을 읽는 중…", "Loading vehicle history…");
       el("vehicleName").textContent = car[0];
-      el("vehicleKind").textContent = cv ? "커넥티드 차량" : "일반 차량";
+      el("vehicleKind").textContent = cv ? t("커넥티드 차량", "Connected vehicle") : t("일반 차량", "Conventional vehicle");
       panel.hidden = false;
       place();
     }
@@ -117,19 +118,19 @@
       selected = (locked && groups.find(g => g.events.includes(previous))) || nearest();
       menu.replaceChildren(...groups.map((group, i) => {
         const entry = last(group.events);
-        const when = entry.type === 2 ? fmt(time(entry.frame)) + " 진입" : "진입 미기록";
+        const when = entry.type === 2 ? fmt(time(entry.frame)) + t(" 진입", " entry") : t("진입 미기록", "No entry recorded");
         return new Option(label(group.junction) + " · " + when, i);
       }));
       el("visitTools").hidden = !groups.length;
       menu.disabled = groups.length === 1;
       const raw = points.every(p => Number.isFinite(p[4]));
-      const source = [raw ? "SUMO 가감속도" : "가감속도는 연속 속도 표본의 차이로 계산"];
-      if (record.mode === "fixed") source.push("신호 제어 · 개별 통신과 허가 없음");
-      else if (!cv) source.push("일반 차량은 통신 대신 검지 시각 표시");
+      const source = [raw ? t("SUMO 가감속도", "Acceleration from SUMO") : t("가감속도는 연속 속도 표본의 차이로 계산", "Acceleration estimated from successive speeds")];
+      if (record.mode === "fixed") source.push(t("신호 제어 · 개별 통신과 허가 없음", "Signal control without individual grants"));
+      else if (!cv) source.push(t("일반 차량은 통신 대신 검지 시각 표시", "First detection for conventional vehicles"));
       else source.push(record.orchestrate || record.hybrid
-        ? "OBU–RSE 최초 요청 기준" : "OBU–RSE 첫 검지 기록 기준");
-      if (legacy) source.push("이전 파일은 일부 시점을 확인할 수 없습니다.");
-      el("profileSource").textContent = source.join(" · ");
+        ? t("OBU–RSE 최초 요청 기준", "Contact at first OBU–RSE request") : t("OBU–RSE 첫 검지 기록 기준", "Contact at first OBU–RSE detection"));
+      if (legacy) source.push(t("이전 파일은 일부 시점을 확인할 수 없습니다.", "Some events unavailable in older records"));
+      bullets(el("profileSource"), source);
       renderEvents();
       draw();
     }
@@ -137,7 +138,7 @@
     function renderEvents() {
       marks.replaceChildren();
       if (!selected) {
-        marks.textContent = "이 구간에는 신호 교차로 기록이 없습니다.";
+        marks.textContent = t("이 구간에는 신호 교차로 기록이 없습니다.", "No signal events in this interval");
         return;
       }
       menu.value = String(groups.indexOf(selected));
@@ -150,7 +151,7 @@
         const matched = selected.events.filter(e => e.type === type);
         if (!matched.length) {
           const empty = document.createElement("small");
-          empty.textContent = record.mode === "fixed" ? "해당 없음" : "–";
+          empty.textContent = record.mode === "fixed" ? t("해당 없음", "N/A") : "–";
           cell.append(empty);
         }
         for (const event of matched) {
@@ -158,8 +159,8 @@
           button.type = "button";
           button.dataset.event = type;
           button.textContent = fmt(time(event.frame));
-          button.setAttribute("aria-label", label(event.junction) + " " + eventName(type) +
-            " " + button.textContent + "로 이동");
+          button.setAttribute("aria-label", t("", "Go to ") + label(event.junction) + " " + eventName(type) +
+            " " + button.textContent + t("로 이동", ""));
           button.onclick = () => go(event.frame);
           cell.append(button);
         }
@@ -204,7 +205,7 @@
         const from = time(selected.events[0].frame) - 5, to = time(last(selected.events).frame) + 5;
         rows = series.filter(s => s.time >= from && s.time <= to);
       }
-      zoom.textContent = cropped ? "전체 시간" : "구간 확대";
+      zoom.textContent = cropped ? t("전체 시간", "Full trip") : t("구간 확대", "Zoom in");
       zoom.setAttribute("aria-pressed", cropped);
       const a = rows[0].time, b = last(rows).time;
       const x = t => b === a ? (left + right) / 2 : left + (right - left) * (t - a) / (b - a);
@@ -296,8 +297,8 @@
       }
       const pinned = Math.max(rows[0].frame, Math.min(last(rows).frame, current));
       plot.setAttribute("aria-valuenow", time(pinned));
-      plot.setAttribute("aria-valuetext", fmt(time(current)) + (inside(current) ? "" : " · 표시 구간 밖"));
-      el("sampleTime").textContent = (preview != null ? "조회 " : "현재 ") + fmt(time(picked));
+      plot.setAttribute("aria-valuetext", fmt(time(current)) + (inside(current) ? "" : t(" · 표시 구간 밖", " · outside visible range")));
+      el("sampleTime").textContent = (preview != null ? t("조회 ", "Preview ") : t("현재 ", "Now ")) + fmt(time(picked));
       el("sampleSpeed").textContent = row ? row.speed.toFixed(1) : "–";
       el("sampleAcceleration").textContent = row?.acceleration == null ? "–" : row.acceleration.toFixed(2);
     }

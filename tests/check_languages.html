@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<title>재생·비교 화면 언어 전환 검사 · Replay and comparison language checks</title>
+<!-- Serve the repository on localhost and open /tests/check_languages.html. -->
+<pre id="result">검사 중 · Testing</pre>
+<iframe title="SUMO + AReBIC" width="1280" height="910"></iframe>
+<script>
+"use strict";
+const player = document.querySelector("iframe"), result = document.querySelector("pre");
+const doc = () => player.contentDocument;
+const el = id => doc().getElementById(id);
+const text = id => el(id).textContent;
+const check = (ok, message) => { if (!ok) throw new Error(message); };
+
+async function navigate(open, lang, expected) {
+  const loaded = new Promise(resolve => player.addEventListener("load", resolve, {once:true}));
+  open();
+  await loaded;
+  const page = doc();
+  check(page.documentElement.lang === lang && player.contentWindow.AREBIC_LANG.en === (lang === "en"),
+        "Page language " + lang);
+  const query = new URL(page.URL).searchParams;
+  for (const [key, value] of Object.entries({lang, ...expected})) {
+    check(query.get(key) === value, key + " lost on navigation to " + page.URL);
+  }
+  check(el("error").hidden, "Loading " + page.URL);
+  check(text("languageSwitch") === (lang === "en" ? "한국어" : "English"), "Language link " + lang);
+  check(!page.querySelector('[download],a[href*=".csv"]'), "Standalone exports");
+}
+
+function checkEnglish() {
+  // The Korean switch is the only intentional Korean label in English mode.
+  const page = doc(), link = el("languageSwitch");
+  const inspect = value => {
+    const match = value.match(/.{0,25}[가-힣].{0,25}/);
+    check(!match, "Untranslated label " + match?.[0]);
+  };
+  inspect(page.title);
+  inspect(page.body.innerText.replace(link.innerText, ""));
+  for (const node of page.querySelectorAll("[aria-label], [title], [aria-valuetext], select")) {
+    if (node === link || !node.getClientRects().length) continue;
+    for (const attr of ["aria-label", "title", "aria-valuetext"]) inspect(node.getAttribute(attr) || "");
+    if (node.tagName === "SELECT") {
+      for (const option of node.options) inspect(option.label);
+    }
+  }
+}
+
+function change(id, value) {
+  el(id).value = value;
+  el(id).dispatchEvent(new Event("change"));
+}
+
+async function run() {
+  const switchLanguage = () => el("languageSwitch").click();
+  const demo = "district_requests", junction = "320", vehicle = "v35";
+  await navigate(() => { player.src = "../docs/index.html?demo=district_requests&junction=320&t=80&lang=en"; },
+                 "en", {demo, junction, t:"80"});
+  check(text("status") === "Paused" && el("toggle").getAttribute("aria-label") === "Play", "Replay controls");
+  check(el("requestRows").rows.length === 4 && text("requestScope").includes("4 planned"), "Reservation count");
+  const row = el("requestRows").rows[0];
+  check(row.cells[2].textContent === "Through" && row.cells[8].textContent === "Granted", "Reservation labels");
+  row.querySelector("button").click();
+  check(text("vehicleName") === vehicle && text("sampleSpeed") === "43.0", "Selected vehicle");
+  const buttons = [...el("visitEvents").querySelectorAll("button")];
+  check(buttons.map(b => b.textContent).join("/") === "74 s/79 s/81.5 s", "Event times");
+  for (const [i, label] of ["Contact", "Granted", "Entered"].entries()) {
+    check(buttons[i].getAttribute("aria-label").includes(label), label);
+  }
+  check(el("method").querySelector(".notes li") && el("profileSource").querySelector(".notes li"), "Replay notes");
+  checkEnglish();
+
+  // Use a new time, OD filter and tracked vehicle so copying the incoming URL cannot pass.
+  buttons[1].click();
+  change("odMode", "D");
+  const selection = {demo, junction, vehicle, t:"79", od:"D"};
+  await navigate(switchLanguage, "ko", selection);
+  check(text("status") === "일시 정지" && text("visitEvents").includes("진입 허가"), "Korean replay");
+  await navigate(switchLanguage, "en", selection);
+  check(text("vehicleName") === vehicle && text("time") === "79" &&
+        el("junction").value === junction && el("odMode").value === "D", "Restored replay state");
+  checkEnglish();
+
+  await navigate(() => { player.src = "../docs/index.html?demo=va_improved&junction=67&t=1800&lang=en"; },
+                 "en", {demo:"va_improved", junction:"67", t:"1800"});
+  for (let i = 0; i < 400 && !el("buffer").hidden; ++i) {
+    await new Promise(resolve => setTimeout(resolve, 20));
+  }
+  check(el("buffer").hidden && text("time") === "1800", "Hourly replay");
+  check(text("flow") === "247" && text("junctionFlow") === "26", "Network and junction inflow");
+  el("odToggle").click();
+  check(el("odTables").querySelectorAll("tbody").length === 2, "OD tables");
+  el("allSeeds").click();
+  check(text("pairTitle").includes("pooled") && text("efficiency").includes("Delay per request"), "Pooled results");
+  checkEnglish();
+
+  await navigate(() => doc().querySelector(".fourwayLink").click(), "en", {});
+  check(!el("report").hidden && text("efficiency").includes("Hybrid") &&
+        el("planning").querySelector(".notes li"), "Four policies");
+  doc().querySelector('#network [data-value="district"]').click();
+  doc().querySelector('#seed [data-value="2"]').click();
+  change("reference", "orchestrate");
+  check(text("scope").includes("VA subnetwork") && text("scope").includes("Seed 2"), "Comparison filters");
+  const replay = new URL(el("replay").href).searchParams;
+  check(replay.get("lang") === "en" && replay.get("demo") === "district_improved", "Return link");
+  checkEnglish();
+  await navigate(switchLanguage, "ko", {network:"district", seed:"2", reference:"orchestrate"});
+  check(text("scope").includes("VA 부분망") && text("scope").includes("시드 2") &&
+        el("reference").value === "orchestrate", "Korean comparison");
+}
+
+run().then(() => { result.textContent = "PASS"; }).catch(error => {
+  result.textContent = "FAIL " + error;
+  throw error;
+});
+</script>
+</html>
