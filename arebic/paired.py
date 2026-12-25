@@ -39,7 +39,9 @@ METRICS = ("requested", "not_departed", "departed", "in_network", "arrived",
            "vehicle_km", "collisions", "teleports", "ssam_conflicts", "grants", "speed_commands")
 COOPERATION = ("coordinated_links", "queue_messages", "reservation_windows")
 SITE_CONTROLS = ("lane_holds_67", "headway_alerts_67")
-ACTIVE_CONTROLS = {"off": (), "lanes": ("lane_holds_67",), "warning": SITE_CONTROLS}
+METER_CONTROLS = ("v76_hold_steps", "v76_drain_steps")
+ACTIVE_CONTROLS = {"off": (), "lanes": ("lane_holds_67",), "warning": SITE_CONTROLS,
+                   "queue": SITE_CONTROLS + METER_CONTROLS}
 COUNTS = ("entries", "stopped", "rolling", "pending", "pending_stopped", "interrupted")
 
 
@@ -142,11 +144,12 @@ def _rates(row):
 
     # The baseline has no window or coordination counters. Represent absent
     # measurements as null in the viewer and blank in the CSV.
-    for key in COOPERATION + SITE_CONTROLS:
+    for key in COOPERATION + SITE_CONTROLS + METER_CONTROLS:
         row.setdefault(key, None)
     row["guard67"] = None
     if row.get("policy") == "improved":
-        row["guard67"] = ("warning" if row["headway_alerts_67"] is not None else
+        row["guard67"] = ("queue" if row["v76_hold_steps"] is not None else
+                          "warning" if row["headway_alerts_67"] is not None else
                           "lanes" if row["lane_holds_67"] is not None else "off")
     row.update(delay_per_request_s=rate("total_delay_s", "requested"),
                mean_duration_s=rate("total_duration_s", "arrived"),
@@ -173,7 +176,7 @@ def _trial(directory, settings, network, cached):
         raise ValueError(f"Wrong controller or additional safety instrument in {directory}")
     improved = summary["policy"] == "improved"
     if not improved and (summary.get("guard67") or
-                         any(summary.get(k) is not None for k in COOPERATION + SITE_CONTROLS)):
+                         any(summary.get(k) is not None for k in COOPERATION + SITE_CONTROLS + METER_CONTROLS)):
         raise ValueError(f"Unexpected cooperation in baseline {directory}")
     # These are full-demand, 50% CV runs. Both controllers must have issued
     # real grants and speed advice, and the improved one must have coordinated.
@@ -209,7 +212,7 @@ def _trial(directory, settings, network, cached):
         guard = summary.get("guard67") or legacy
         if guard not in ACTIVE_CONTROLS:
             raise ValueError(f"Unexpected 67 control in {directory}")
-        for key in SITE_CONTROLS:
+        for key in SITE_CONTROLS + METER_CONTROLS:
             if key in ACTIVE_CONTROLS[guard]:
                 if type(summary.get(key)) is not int or summary[key] < 0:
                     raise ValueError(f"Invalid activity for {key} in {directory}")
@@ -272,7 +275,8 @@ def analyze(before, after, *, cached_stops=False):
                 if policy == "improved":
                     if links is not None and counts["coordinated_links"] != links:
                         raise ValueError(f"Coordinated link count changed across seeds for {network}")
-                    if links is not None and any((k in counts) != (k in totals[policy]) for k in SITE_CONTROLS):
+                    if links is not None and any((k in counts) != (k in totals[policy])
+                                                 for k in SITE_CONTROLS + METER_CONTROLS):
                         raise ValueError(f"Site control measurements changed across seeds for {network}")
                     links = counts["coordinated_links"]
                 totals[policy].update(counts)

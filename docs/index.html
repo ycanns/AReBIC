@@ -4,15 +4,16 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>SUMO + AReBIC</title>
-  <link rel="stylesheet" href="style.css?v=725b6f7f8586">
+  <link rel="stylesheet" href="style.css?v=27177ee8babd">
   <script defer src="demo.js?v=36dc2ae6a4da"></script>
   <script defer src="hour.js?v=100e5b982e34"></script>
-  <script defer src="improved.js?v=dbbb5b6526f3"></script>
-  <script defer src="paired.js?v=739179b870c7"></script>
-  <script defer src="stream.js?v=481f1eb97bc2"></script>
+  <script defer src="improved.js?v=0b6559c32221"></script>
+  <script defer src="paired.js?v=7fd7004f205e"></script>
+  <script defer src="exits.js?v=2b287da8c196"></script>
+  <script defer src="stream.js?v=389d6e1430b1"></script>
   <script defer src="comparison.js?v=f8cdfc81ab63"></script>
   <script defer src="prior.js?v=90b724af5ddf"></script>
-  <script defer src="viewer.js?v=84556c98428e"></script>
+  <script defer src="viewer.js?v=f834614fc7f1"></script>
 </head>
 <body>
   <header>
@@ -143,6 +144,17 @@
             <span id="reportRun"></span>
           </div>
           <p id="priorityNote" hidden></p>
+          <div id="junction302" hidden>
+            <p id="current302"></p>
+            <details id="cause302" open>
+              <summary>보정 전 302번 충돌 두 건의 원인 분석</summary>
+              <p>직전 연구의 VA 전체망 시드 3에서 344→347과 349→348 차량이 교차로 내부에서 두 차례 충돌했습니다. 아래 시각은 당시 SUMO 기록입니다. 위 지도는 이번 실험의 시드 1을 재생합니다.</p>
+              <p><b>1,555초 · 측면 충돌</b> 정지한 v5560이 교차로 내부의 0번 차로에서 1번 차로로 옮긴 순간, 이미 멈춰 있던 v1973과 겹쳤습니다.</p>
+              <p><b>2,244초 · 저속 교차 충돌</b> v8724의 후미와 v5005의 앞부분이 겹쳤습니다. 두 차량은 직전 20초 동안 차로를 유지했고 충돌 직전 각각 0.51 m/s와 0.06 m/s로 이동했습니다.</p>
+              <p>두 번째 사례를 고려해 정체 때 차체가 겹칠 수 있는 내부 구간 전체에 양보 규칙을 적용했습니다. 원본에 두 직진 경로의 우선순위가 직접 명시되지 않아 SUMO의 기존 344→347 양보 관계를 유지했습니다.</p>
+              <a href="https://github.com/ycanns/AReBIC/blob/main/VA302.md">차로 연결과 양보 검증 결과 ↗</a>
+            </details>
+          </div>
           <details id="priorClip" hidden>
             <summary>수정 전 충돌 장면 보기</summary>
             <p id="priorSource"></p>
@@ -179,6 +191,21 @@
               <option value="100">반경 100 m</option>
             </select>
             <select id="siteEvent" aria-label="교차로 상충 선택"></select>
+          </div>
+          <div id="exitLive" hidden>
+            <div class="reportHeading">
+              <div id="exitSeries" role="group" aria-label="출구 v76 그래프 선택">
+                <button type="button" id="queueMotion" aria-pressed="true">저속 대기행렬</button>
+                <button type="button" id="queueStop" aria-pressed="false">정지 대수</button>
+              </div>
+              <b id="exitNow"></b>
+              <button id="jumpPeak" type="button"></button>
+            </div>
+            <svg id="exitPlot" viewBox="0 0 600 40" preserveAspectRatio="none" role="img" aria-label="67번 출구 v76의 30초 구간별 최대 대수와 현재 재생 시점">
+              <path id="exitBars"></path>
+              <line id="exitCursor" x1="0" x2="0" y1="0" y2="40" vector-effect="non-scaling-stroke"></line>
+            </svg>
+            <div class="exitAxis"><span>0분</span><span id="exitRange"></span><span>60분</span></div>
           </div>
         </section>
       </section>
@@ -238,8 +265,9 @@
           <div class="policyHeading">
             <h2 id="pairTitle">기존 AReBIC과 개선 AReBIC 비교</h2>
             <div class="siteLinks">
-              <button id="zoom67" type="button">67번 교차로 확대</button>
+              <button id="zoom67" type="button">67번 출구 v76 확대</button>
               <button id="zoom299" type="button">299·300번 상충 구역 확대</button>
+              <button id="zoom302" type="button">302번 충돌 원인 보기</button>
             </div>
           </div>
           <div class="policyTables">
@@ -263,22 +291,32 @@
               <p>두 방식 모두 원본 상충 구역을 299번에 통합한 도로망을 사용합니다. 299·300번의 집계 범위는 299번 기준 반경 30 m입니다. 충돌 위치는 SUMO가 collider로 기록한 차량의 앞쪽 끝을 기준으로 정합니다.</p>
             </div>
           </div>
-          <details>
-            <summary>67번 차로 유지와 안전거리 안내의 효과 구분하기</summary>
-            <p>기존 제어, 직전 개선형, 직전 개선형에 차로 유지만 추가한 경우, 안전거리 안내까지 추가한 경우를 같은 복원망에서 비교합니다. 각 파일의 variant 열은 순서대로 baseline, off, lanes, warning입니다.</p>
-            <div id="variantStudy" hidden>
-              <div class="variantWindow" tabindex="0" role="region" aria-label="67번 네 가지 조건의 교통 효율과 안전성 비교">
-                <table>
-                  <caption id="variantCaption"></caption>
-                  <thead><tr><th scope="col">제어 방식</th><th scope="col">진입<br>대</th><th scope="col">정지율<br>%</th><th scope="col">차로변경<br>회</th><th scope="col">추돌형<br>건</th><th scope="col">추돌형<br>건/1,000회 진입</th><th scope="col">망 지체<br>초/요청</th><th scope="col">망 충돌<br>건</th></tr></thead>
-                  <tbody id="variantBody"></tbody>
-                </table>
-              </div>
-              <p>차로변경과 추돌형 상충은 67번 반경 30 m 기준입니다. 마지막 두 열은 도로망 전체입니다. 안전거리 안내를 추가한 경우에만 일반 차량과 CV 모두 선행 차량이 있을 때 희망 차두시간을 최대 1.8초까지 늘립니다.</p>
-              <p id="crossingExposure"></p>
+          <section id="exitStudy" aria-labelledby="exitTitle" hidden>
+            <div class="policyHeading">
+              <h2 id="exitTitle"></h2>
             </div>
-            <p>추돌형 사건 파일의 시각은 SUMO가 기록한 스텝 시작 시각입니다. 뷰어에서 같은 차량 위치는 0.5초 뒤인 스텝 종료 시각에 표시됩니다.</p>
-          </details>
+            <p>세 방식 모두 302번을 보정한 같은 도로망을 사용합니다. 직전 개선형은 차로 유지와 안전거리 안내까지 적용한 제어기입니다. 이번 개선형에는 v76의 진출 여유를 고려한 진입 제어와 하류 102번의 대기행렬 해소를 추가했습니다. 지도에서는 기존형과 이번 개선형을 재생합니다.</p>
+            <div class="policyTables">
+              <div>
+                <table id="exitQueue">
+                  <caption>67번 출구 v76 · 대기행렬</caption>
+                  <thead></thead>
+                  <tbody></tbody>
+                </table>
+                <p>정지 기준은 속도 0.1 m/s 이하입니다. 정지 차량 후미와 출구 시작점 사이가 7.26 m 미만인 차로가 있으면 출구가 막힌 것으로 봅니다. 해당 차로로 이어지는 67번 내부에서도 정지 차량이 관측된 시간을 따로 집계했습니다.</p>
+                <p>한 차로에서 속도 1.4 m/s 이하인 차량이 7.26 m 이하의 간격으로 두 대 이상 줄을 선 시간을 셉니다. 최대 대수와 길이에는 단독 저속 차량도 포함하며, 길이는 v76 안에서 선두 앞부터 맨 뒤 차량의 후미까지 측정합니다. 누적 저속 주행시간에는 정지시간도 포함합니다.</p>
+              </div>
+              <div>
+                <table id="exitSafety">
+                  <caption>출구 이용과 상충 · 67번 및 302번</caption>
+                  <thead></thead>
+                  <tbody></tbody>
+                </table>
+                <p>v76 관련 추돌형 상충은 최소 TTC 시점에 한 대 이상이 v76에 있던 사건입니다. 두 차량 모두 v76에 있던 사건은 이 중 일부입니다. 30 m 범위는 SSAM 상충의 경우 최소 PET 위치, SUMO 충돌의 경우 충돌 차량 앞쪽 끝과 교차로 중심 사이의 거리로 판정합니다.</p>
+                <p>302번의 두 직진 경로에서 내부 차로를 지나 다음 도로로 진출한 횟수를 셉니다. 위의 <b>302번 충돌 원인 보기</b>를 선택하면 보정 전 전체망 시드 3에서 발생한 두 충돌의 차로와 속도를 확인할 수 있습니다.</p>
+              </div>
+            </div>
+          </section>
         </section>
         <p>이 실험 안에서 제어 방식을 바꾸면 지도 위치와 재생 시각이 유지됩니다. 아래 표의 증감률은 <b id="referencePolicy"></b> 기준입니다.</p>
         <div class="policyTables">
@@ -387,7 +425,8 @@
       <h2>주행 기록 읽기</h2>
       <p id="method"></p>
       <p>목록에서 번호를 고르거나 지도에 표시된 교차로를 누르면 확대됩니다. 파란 원은 신호 교차로입니다. <span id="priorityGuide" hidden>보라색 마름모는 연결부를 보정한 우선통행 교차로입니다. </span><b>차량 많은 곳</b>은 현재 시각에 반경 75 m 안에 차량이 가장 많은 신호 교차로를 찾아줍니다.</p>
-      <p id="stopGuide" hidden>지도 아래의 진입 전 정지율은 재생 중인 방식의 시드 1 전체 기록을 사용합니다. 신호 교차로를 선택하면 해당 지점의 진입 기록을, 전체 보기에서는 모든 신호 교차로의 합계를 표시합니다. 복원망에서는 67번 추돌형 또는 299·300번 교차형 상충을 선택하고 같은 시각의 다른 제어 방식으로 전환할 수 있습니다. 점선 원은 반경 30 m입니다.</p>
+      <p id="stopGuide" hidden>지도 아래의 진입 전 정지율은 재생 중인 방식의 시드 1 전체 기록을 사용합니다. 신호 교차로를 선택하면 해당 지점의 진입 기록을, 전체 보기에서는 모든 신호 교차로의 합계를 표시합니다. 복원망에서는 67번 추돌형 또는 299·300번 교차형 상충을 선택하고 같은 시각의 다른 제어 방식으로 전환할 수 있습니다. 302번에서는 이전 실험의 충돌 원인도 확인할 수 있습니다. 점선 원은 반경 30 m입니다.</p>
+      <p id="exitGuide" hidden>67번의 청록색 출구가 v76입니다. <b>저속 대기행렬</b>은 각 차로에서 연속으로 줄 선 가장 많은 저속 차량 수를 보여줍니다. 그래프에는 두 차로 중 더 큰 값을 사용합니다. <b>정지 대수</b> 그래프는 같은 시각 두 차로의 정지 대수를 합산합니다. 그래프 위의 시각 버튼을 누르면 해당 지표가 처음으로 최댓값에 도달한 장면으로 이동합니다.</p>
       <p>휠, 두 손가락, +와 − 버튼으로 확대·축소하고 지도를 끌어 이동하세요. 차량에 마우스를 올리면 번호와 속도가 보입니다. 차량을 누르면 이동을 따라가고, ×나 Esc를 누르면 추적을 종료합니다. 전체 보기 버튼으로 도로망을 한눈에 볼 수 있습니다.</p>
       <p>쉼표(,)와 마침표(.) 키로 이전·다음 기록을 한 시점씩 볼 수 있습니다. VA 예제는 0.5초 간격입니다. 재생 중에는 두 기록 사이의 차량 위치를 보간합니다. 넓은 지역을 볼 때는 차량을 점으로 표시합니다. CV 비율은 차량을 커넥티드 차량으로 설정할 확률입니다.</p>
       <p>현재 차량 상태는 화면 밖 차량을 포함합니다. 전체 실행 결과에서 통행 시간과 대기 시간은 도착한 차량만으로 계산합니다.</p>
@@ -399,8 +438,10 @@
           고정 신호와 비교하려면 <code>--mode fixed</code>를 추가하고 출력 폴더를 <code>runs/fixed</code>로 바꾸세요.</p>
         <p>단일 교차로에서 신호 주기와 현시별 녹색 시간을 탐색하려면 다음 명령을 실행하고 <code>runs/search/winner/replay.json</code>을 여세요.</p>
         <pre><code>python -m arebic --optimize --cycles 68,78,88 --workers 4 --safety --replay --output runs/search</code></pre>
-        <p>VA 전체망과 부분망의 299·300번 상충 구역을 복원한 도로망에서 기존·개선 AReBIC을 비교하려면 SSAM 콘솔과 libsumo 1.29.0을 준비하세요. 원래 수요의 100%, CV 50%로 시드 1~3에서 한 시간씩 실행합니다. <code>runs/restored-after/paired.csv</code>에서 시드별 수치와 합산 결과를 볼 수 있습니다.</p>
+        <p>VA 전체망과 부분망에서 299·300번 상충 구역을 복원하고 302번을 보정한 도로망의 기존·개선 AReBIC을 비교하려면 SSAM 콘솔과 libsumo 1.29.0을 준비하세요. 원래 수요의 100%, CV 50%로 시드 1~3에서 한 시간씩 실행합니다. <code>runs/restored-after/paired.csv</code>에서 시드별 수치와 합산 결과를 볼 수 있습니다.</p>
         <pre><code>LIBSUMO_AS_TRACI=quiet python -m arebic.upgrade --before runs/restored-before --after runs/restored-after --run-baseline --workers 3 --publish</code></pre>
+        <p>직전 개선형도 같은 도로망에서 실행해 v76 대기행렬과 302번 상충 분석을 갱신하려면 이어서 실행하세요.</p>
+        <pre><code>LIBSUMO_AS_TRACI=quiet python -m arebic.exits --baseline runs/restored-before --previous runs/restored-prior --improved runs/restored-after --run-previous --workers 3 --output docs</code></pre>
         <p>고정 신호·최적화 신호·AReBIC을 비교하려면 아래 명령으로 별도의 실험을 실행하세요.</p>
         <pre><code>LIBSUMO_AS_TRACI=quiet python -m arebic --network va --compare --replications 3 --ssam-only --workers 4 --duration 3600 --scale 1 --penetration 0.5 --output runs/hour/va
 LIBSUMO_AS_TRACI=quiet python -m arebic --network district --compare --replications 3 --ssam-only --workers 4 --duration 3600 --scale 1 --penetration 0.5 --output runs/hour/district</code></pre>

@@ -131,6 +131,30 @@ def _clearance_299(net):
         exit_lane.set("length", f"{float(exit_lane.get('length')) - clearance:.2f}")
 
 
+def _crossing_302(net):
+    """Model 15212 and both 15215 lanes as a single crossing.
+
+    The original INP has no explicit rule for this pair. Retain SUMO's
+    existing through priority. In a queue, its separate point conflicts
+    let vehicles creep into the neighbouring swept path. Reserve the
+    common interior of the two movements, leaving only one car and its
+    gap at either end. SUMO 1.29 consumes these overrides in the net
+    file but netconvert drops them from plain connection files.
+    """
+    minor = net.find("connection[@from='v344'][@to='v347']")
+    through = net.findall("connection[@from='v349'][@to='v348']")
+    if (minor is None or minor.get("state") != "m" or len(through) != 2
+            or any(c.get("state") != "M" for c in through)):
+        raise ValueError("Unexpected VA 302 priority or lane mapping")
+    offset = 4.76 + 2.50
+    for other in through:
+        for link, foe in ((minor, other), (other, minor)):
+            lane = net.find(f"edge/lane[@id='{link.get('via')}']")
+            end = float(lane.get("length")) - offset
+            attrs = {k: foe.get(k) for k in ("from", "to", "fromLane", "toLane")}
+            ET.SubElement(link, "conflict", attrs, startPos=f"{offset:.2f}", endPos=f"{end:.2f}")
+
+
 def _network(directory, graph, selected, netconvert):
     nodes, edges, connections = map(ET.Element, ("nodes", "edges", "connections"))
     incoming, outgoing = Counter(), Counter()
@@ -177,6 +201,17 @@ def _network(directory, graph, selected, netconvert):
             # holds a car plus its minGap (7.26 m). Yield before entry.
             if (a, b, x, y) in {("v546", "v411", 0, 0), ("v546", "v412", 1, 0)}:
                 turn.set("contPos", "0")
+            # VA 302. Retain the five original lane pairs. Do not allow a
+            # stopped vehicle on 15215 to move sideways across 15212.
+            if a in {"v344", "v349"}:
+                turn.set("visibility", "100")
+                turn.set("keepClear", "true")
+                if a == "v349" and b == "v348":
+                    turn.set("changeLeft" if x == 0 else "changeRight", "emergency")
+                if a == "v344":
+                    # 15214 has only 2.48 m of waiting space. Both
+                    # movements on this single approach yield before entry.
+                    turn.set("contPos", "0")
             if (a, b) in {("v340", "v342"), ("v511", "v341")}:
                 visibility = crossing["visibility_m"][0 if a == "v511" else 1]
                 turn.set("visibility", f"{visibility:g}")
@@ -203,6 +238,7 @@ def _network(directory, graph, selected, netconvert):
     net = directory / "network.net.xml"
     root = ET.parse(net)
     _clearance_299(root)
+    _crossing_302(root)
     _separate_lanes(root)
     ET.indent(root)
     root.write(net, encoding="utf-8", xml_declaration=True)

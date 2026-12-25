@@ -72,6 +72,19 @@ canvas { position: absolute; width: 100%; height: 100%; inset: 0 }
 #siteTools button, .siteLinks button { background: #e0f1ec; padding: 7px 12px; border-radius: 7px; color: var(--teal); font-size: 13px; font-weight: 650 }
 #siteTools select { min-width: 0; max-width: 100%; font-size: 13px; color: #173b44; background: white; border: 1px solid #cbd9d9; text-overflow: ellipsis }
 #siteEvent { flex: 1 1 230px }
+#exitLive { margin-top: 12px; padding-top: 10px; border-top: 1px solid #d3e3df }
+#exitNow, #current302 { color: var(--teal); font-weight: 650 }
+#exitSeries { display: flex; border: 1px solid #bed6d1; border-radius: 6px; background: #fff; overflow: hidden }
+#exitSeries button { color: #466660; font-size: 12px; padding: 4px 7px; outline-offset: -3px }
+#exitSeries button[aria-pressed=true] { color: #fff; background: var(--teal); font-weight: 650 }
+#jumpPeak { color: #0b635c; font-size: 12px; font-weight: 650; padding: 5px 8px; background: #def2ec; border-radius: 6px }
+#exitPlot { display: block; margin-top: 6px; width: 100%; height: 40px; border-bottom: 1px solid #b6cfcb; background: #e8f3ef }
+#exitBars { fill: #157b72 }
+#exitCursor { stroke: #be4a17; stroke-width: 2px }
+.exitAxis { display: flex; justify-content: space-between; margin-top: 3px; color: var(--muted); font-size: 11px }
+#junction302 details { margin-top: 8px; padding-top: 8px; border-top: 1px solid #d3e3df }
+#junction302 p { margin: 6px 0; font-size: 12px }
+#junction302 a, #exitStudy a, .studyArchive a { font-size: 13px; color: var(--teal); font-weight: 650; text-decoration: underline; text-underline-offset: 3px }
 #priorClip { margin-top: 9px; padding-top: 0; border: 0 }
 .dashboard:has(#priorClip[open]) aside { align-self: start }
 #priorClip summary { width: fit-content }
@@ -167,14 +180,10 @@ dd { font-weight: 650; font-size: 15px }
 #pairReview .policyTables th:first-child { width: 40% }
 #pairReview .policyTables .chosen { background-color: #e3f5f0 }
 .pairDownloads { margin-top: 12px }
-.variantWindow { overflow-x: auto; margin: 14px 0 8px; font-variant-numeric: tabular-nums }
-.variantWindow table { min-width: 710px; font-size: 13px }
-.variantWindow caption { text-align: left; color: var(--teal); font-weight: 650; margin: 0 0 8px }
-.variantWindow th, .variantWindow td { padding: 9px; border-bottom: 1px solid var(--rule); text-align: right }
-.variantWindow th:first-child { text-align: left; position: sticky; left: 0; background: #f8fbfa; padding-left: 2px }
-.variantWindow tr:last-child td, .variantWindow tbody tr:last-child th { color: #075e53; background-color: #e3f5f0; font-weight: 700 }
-.variantWindow .exposureBar { background-image: linear-gradient(to right, #0c867b var(--bar), transparent 0); background-repeat: no-repeat; background-position: bottom; background-size: 100% 3px }
-#crossingExposure { font-weight: 600 }
+#exitStudy { margin-top: 20px; padding-block: 20px 16px; border-block: 1px solid #cfdfdc }
+#exitStudy th { word-break: keep-all }
+#exitStudy .policyTables th:first-child { width: 38% }
+#exitStudy td, #exitStudy th { padding-inline: 3px; font-size: 13px }
 #policyResults > .policyTables td, #policyResults > .policyTables th { padding-inline: 4px }
 #policyResults > .policyTables th:first-child { width: 30% }
 #policyResults > .policyTables .primaryMetric td { font-size: clamp(13px, 1.1vw, 15px); letter-spacing: -.2px }
@@ -278,6 +287,9 @@ pre { overflow-x: auto; color: #dafffa; background: #10333f; padding: 14px; bord
   .policies button { flex: 1 1 90px; padding: 8px 0; font-size: 13px }
   #pairReview { margin-inline: -5px; padding: 10px }
   #pairTitle { font-size: 15px }
+  #exitTitle { font-size: 15px }
+  #exitStudy td, #exitStudy th { padding-inline: 1px; font-size: clamp(11px, 3vw, 13px) }
+  #exitStudy .policyTables th:first-child { width: 34% }
   #siteTools button { width: 100% }
   #siteEvent { flex-basis: 140px }
   #policyResults > .policyTables > div { overflow-x: auto }

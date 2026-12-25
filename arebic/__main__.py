@@ -31,9 +31,9 @@ def _parser():
                         help="default arebic, or fixed for regions and signal timing options")
     parser.add_argument("--improved", action="store_true",
                         help="use cooperative regional AReBIC with rolling platoon reservations (CPU)")
-    parser.add_argument("--guard67", choices=("off", "lanes", "warning"), default="",
+    parser.add_argument("--guard67", choices=("off", "lanes", "warning", "queue"), default="",
                         help="67 safety study under --improved: off, lanes only, or lanes and "
-                             "assumed response to roadside headway alerts (default)")
+                             "headway alerts. The default queue also meters v76 with signal 102")
     parser.add_argument("--step", type=float, choices=(0.1, 0.2, 0.5, 1.0), default=0.5)
     parser.add_argument("--threads", type=int, default=1, help="experimental SUMO threads per run")
     action = parser.add_mutually_exclusive_group()

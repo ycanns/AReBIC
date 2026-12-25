@@ -50,7 +50,7 @@ class Experiment:
     selected_plan: bool = False
     ssam_only: bool = False
     improved: bool = False
-    guard67: str = ""  # improved default = warning, otherwise disabled
+    guard67: str = ""  # improved default = queue, otherwise disabled
 
     @property
     def policy(self):
@@ -59,7 +59,7 @@ class Experiment:
         return "optimized" if self.selected_plan or self.regional_plan != "fixed" else self.mode
 
     def validate(self) -> None:
-        if self.guard67 and (not self.improved or self.guard67 not in ("off", "lanes", "warning")):
+        if self.guard67 and (not self.improved or self.guard67 not in ("off", "lanes", "warning", "queue")):
             raise ValueError("67 safety options require improved regional AReBIC")
         if self.improved and (self.mode != "arebic" or self.network == "single" or self.backend != "cpu"):
             raise ValueError("Improved AReBIC requires regional arebic mode and the CPU scheduler")
@@ -323,7 +323,7 @@ def run(experiment: Experiment, directory: Path, *, gui=False, replay=False) -> 
                 if experiment.improved:
                     from .cooperative import CooperativeController
                     control = CooperativeController(directory / "network.net.xml", events, experiment.step,
-                                                    experiment.guard67 or "warning")
+                                                    experiment.guard67 or "queue")
                 elif regional:
                     from .va_control import RegionalController
                     control = RegionalController(directory / "network.net.xml", events, gpu or schedule)

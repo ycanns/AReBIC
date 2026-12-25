@@ -85,7 +85,7 @@ class LaneGuard:
     def update(self, local, vehicles):
         if self.mode == "off":
             return set()
-        if self.mode == "warning":
+        if self.mode in ("warning", "queue"):
             self._spacing(local, vehicles)
         holds = set()
         for vid, data in local.items():

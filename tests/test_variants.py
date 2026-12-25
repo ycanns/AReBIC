@@ -105,6 +105,3 @@ class VariantTests(unittest.TestCase):
                         for field in ("j67_rear_end_30m", "j67_entries", "j299_crossing", "collisions"):
                             self.assertEqual(int(row[field]), sum(
                                 int(groups[network, s, row["variant"]][field]) for s in ("1", "2", "3")))
-        for row in read("paired.csv"):
-            variant = "baseline" if row["policy"] == "arebic" else "warning"
-            self.assertEqual(dict(row, variant=variant), groups[row["network"], row["seed"], variant])

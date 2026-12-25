@@ -7,6 +7,27 @@
   if (!index && !window.AREBIC_IMPROVED?.maps) return;
   const demos = window.AREBIC_DEMOS;
   const published = new Set();
+  // Queue samples belong to exactly one run. Never attach another policy's
+  // time series, or use the playback's rounded coordinates to classify stops.
+  function exitStudy(row) {
+    const {summary, pooled, frames} = row;
+    const variant = summary.policy === "arebic" ? "baseline" : "improved";
+    const match = window.AREBIC_EXITS?.rows?.find(item => item.variant === variant &&
+      item.network_sha256 === pooled?.network_sha256 &&
+      ["network", "seed", "demand_sha256", "arrived", "ssam_conflicts", "collisions", "total_delay_s"]
+        .every(k => item[k] === summary[k]));
+    if (!match || ![match.q76, match.slow76].every(series =>
+      Array.isArray(series) && series.length === frames.length &&
+      series.every(pair => Array.isArray(pair) && pair.length === 2 &&
+        pair.every(n => Number.isInteger(n) && n >= 0)))) return;
+    const q76 = match.q76.map(([a, b]) => a + b);
+    const slow76 = match.slow76.map(([a, b]) => Math.max(a, b));
+    if (Math.max(...q76) !== match.v76_max_stopped_vehicles ||
+        Math.max(...slow76) !== match.v76_max_queue_vehicles ||
+        q76.reduce((sum, n) => sum + n, 0) * summary.step !== match.v76_stopped_s ||
+        slow76.filter(n => n >= 2).length * summary.step !== match.v76_queue_s) return;
+    return {row: match, q76, slow76};
+  }
   // A network name alone cannot identify the road layout. Attach the map
   // from the same experiment as the trajectory and keep the old three-way
   // baseline under a separate URL when both studies are available.
@@ -17,6 +38,7 @@
       const name = demos[key] ? network + "_archive" : key;
       const {center, lanes, junctions} = map;
       demos[name] = {...row.summary, ...row, center, lanes, junctions, map, study};
+      if (study === "pair") demos[name].exitStudy = exitStudy(row);
       published.add(demos[name]);
     }
   }

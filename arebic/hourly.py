@@ -172,17 +172,19 @@ def geometry(directory):
     merged = net.find("junction[@id='299']")
     if (merged is not None and net.find("junction[@id='300']") is None and
             {"v511_0", "v340_0", "v340_1"} <= set(merged.get("incLanes", "").split())):
-        priority_ids.add("299")
+        priority_ids.update({"299", "302"})
     priority = [dict(id=node.get("id"), x=float(node.get("x")), y=float(node.get("y")))
                 for node in net.findall("junction[@type='priority']")
                 if node.get("id") in priority_ids]
     approaches = {(c.get("from"), c.get("fromLane")) for c in net.findall("connection[@tl]")}
-    dividers, stops, lanes = [], [], []
+    dividers, stops, lanes, exit76 = [], [], [], []
     for edge in net.findall("edge"):
         last = None
         for lane in edge.findall("lane"):
             points = _points(lane)
             lanes.append(points)
+            if edge.get("id") == "v76" and edge.get("from") == "67":
+                exit76.append(points)
             if edge.get("function") == "internal":
                 continue
             if last is not None:
@@ -194,7 +196,7 @@ def geometry(directory):
                 half = float(lane.get("width", "3.5")) / 2
                 stops.append([[round(x + (y - b) * w / d, 2), round(y - (x - a) * w / d, 2)]
                               for w in (-half, half)])
-    return dict(junctions=nodes, priority=priority, center=[(x0 + x1) / 2, (y0 + y1) / 2],
+    return dict(junctions=nodes, priority=priority, exit76=exit76, center=[(x0 + x1) / 2, (y0 + y1) / 2],
                 lanes=lanes, markings=dict(dividers=dividers, stops=stops))
 
 

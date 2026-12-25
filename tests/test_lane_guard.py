@@ -106,7 +106,7 @@ class LaneSafetyTests(unittest.TestCase):
                                     improved=True), out)
             self.assertGreater(result["headway_alerts_67"], 0)
             self.assertGreater(result["lane_holds_67"], 0)
-            self.assertEqual(result["guard67"], "warning")
+            self.assertEqual(result["guard67"], "queue")
             types = {v.get("id"): v.get("type") == "cv"
                      for v in ET.parse(out / "demand.rou.xml").iter("vehicle")}
             with (out / "events.csv").open() as stream:

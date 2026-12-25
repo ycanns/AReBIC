@@ -93,7 +93,7 @@ class ReplayTests(unittest.TestCase):
         docs = Path(__file__).parents[1] / "docs"
         html = (docs / "index.html").read_text(encoding="utf8")
         for asset in ("style.css", "viewer.js", "demo.js", "comparison.js", "hour.js", "stream.js", "prior.js",
-                      "improved.js", "paired.js", "67-variants.js"):
+                      "improved.js", "paired.js", "exits.js"):
             version = hashlib.sha256((docs / asset).read_bytes()).hexdigest()[:12]
             self.assertIn(f'"{asset}?v={version}"', html, asset)
 

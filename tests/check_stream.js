@@ -34,6 +34,7 @@ global.document = {
 };
 require(path.join(root, "hour.js"));
 if (!preview || fs.existsSync(path.join(root, "improved.js"))) require(path.join(root, "improved.js"));
+if (!preview || fs.existsSync(path.join(root, "exits.js"))) require(path.join(root, "exits.js"));
 require(path.join(root, "stream.js"));
 const {ensure, hydrate} = window.AREBIC_STREAM;
 
@@ -117,9 +118,34 @@ async function main() {
       const rows = group.filter(record => record.study === study);
       assert.deepEqual(rows.map(record => record.policy).sort(), policies);
       assert.equal(new Set(rows.map(record => record.demand_sha256)).size, 1);
+      if (study === "pair") {
+        const priority = manifest.maps[network].priority.map(node => node.id);
+        assert(priority.includes("299") && priority.includes("302"));
+        assert(!priority.includes("300"));
+        const {exit76, lanes} = manifest.maps[network];
+        assert.equal(exit76.length, 2);
+        for (const line of exit76) {
+          assert(line.length >= 2 && lanes.some(lane => JSON.stringify(lane) === JSON.stringify(line)));
+        }
+      }
       for (const record of rows) {
         assert.strictEqual(record.map, manifest.maps[network]);
         assert.strictEqual(record.lanes, manifest.maps[network].lanes);
+        if (!preview && study === "pair") {
+          const {row, q76, slow76} = record.exitStudy;
+          assert.equal(row.variant, record.policy === "arebic" ? "baseline" : "improved");
+          assert.equal(row.q76.length, record.frames.length);
+          const counts = row.q76.map(([a, b]) => a + b);
+          assert.deepEqual(q76, counts);
+          assert.equal(Math.max(...counts), row.v76_max_stopped_vehicles);
+          assert.equal(counts.reduce((sum, count) => sum + count, 0) * record.step, row.v76_stopped_s);
+          assert.equal(row.slow76.length, record.frames.length);
+          assert.deepEqual(slow76, row.slow76.map(([a, b]) => Math.max(a, b)));
+          assert.equal(Math.max(...slow76), row.v76_max_queue_vehicles);
+          assert.equal(slow76.filter(n => n >= 2).length * record.step, row.v76_queue_s);
+        } else if (study === "archive") {
+          assert.equal(record.exitStudy, undefined);
+        }
       }
     }
     if (!preview) {

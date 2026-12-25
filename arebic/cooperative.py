@@ -13,6 +13,7 @@ import traci.constants as tc
 from .controller import Plan, CLEARANCE_S
 from .va_control import RegionalController
 from .lane_guard import LaneGuard
+from .exit_meter import ExitMeter
 
 LOOKAHEAD_M = 38.0
 HORIZON_M = 300.
@@ -83,6 +84,7 @@ class WindowGate:
         self.drain = {}
         self.remaining = {}
         self.windows = 0
+        self.defer = set()
         # Parallel lanes with the same origin and destination form a platoon.
         self.stream = {m.index: (src.rsplit("_", 1)[0], dest)
                        for (src, dest), moves in node.movements.items() for m in moves}
@@ -96,6 +98,9 @@ class WindowGate:
         self.active = {v: m for v, m in self.active.items() if v in crossing or v in keep}
         ready = [c for c in heads if c.distance <= LOOKAHEAD_M and c.vehicle not in keep]
         self.waiting = {c.vehicle: self.waiting.get(c.vehicle, now) for c in ready}
+
+        # Age upstream queues even when downstream storage is unavailable.
+        ready = [c for c in ready if c.movement.index not in self.defer]
 
         def rank(c):
             m = c.movement
@@ -171,6 +176,8 @@ class WindowGate:
                 slot = max(earliest, lane_ready, release.get(m.index, 0.))
                 if car.vehicle not in keep and car.vehicle not in priority:
                     slot = max(slot, self.backlog.get(m.index, 0.))
+                    if m.index in self.defer:
+                        slot = max(slot, earliest + HEADWAY_S)
                 for cell, offset in m.cells:
                     slot = max(slot, occupied.get(cell, 0.) - offset / within)
                 # Reserve until the rear leaves each cell, including travel
@@ -196,7 +203,7 @@ class WindowGate:
 class CooperativeController(RegionalController):
     """Share downstream queue estimates before any gate is updated."""
 
-    def __init__(self, path, events, step, guard67="warning"):
+    def __init__(self, path, events, step, guard67="queue"):
         super().__init__(path, events)
         self.gates = {j: WindowGate(node, step) for j, node in self.nodes.items()}
         self.links = neighbours(path, self.nodes)
@@ -208,6 +215,8 @@ class CooperativeController(RegionalController):
         # restart at zero on each part, so measure to the end of the chain.
         net = ET.parse(path)
         self.guard = LaneGuard(self.nodes["67"], net, step, guard67)
+        self.meter = (ExitMeter(net, self.nodes["67"].receivers, self.links)
+                      if guard67 == "queue" else None)
         lanes = {l.get("id"): float(l.get("length")) for l in net.iter("lane")}
         self.to_end = {}
         for node in self.nodes.values():
@@ -222,8 +231,11 @@ class CooperativeController(RegionalController):
         # A queue remains visible to its neighbours even when a full
         # exit has removed the entire lane from the current candidate set.
         queues = Counter()
-        local = {}
+        local, observed = {}, {}
+        watch = self.meter.watch if self.meter else ()
         for vid, data in vehicles.items():
+            if data[tc.VAR_LANE_ID] in watch:
+                observed[vid] = data
             if data[tc.VAR_LANE_ID] in self.guard.lanes:
                 local[vid] = data
             if data[tc.VAR_SPEED] < 4.:
@@ -252,10 +264,14 @@ class CooperativeController(RegionalController):
                 drain = self.gates[down].drain
                 drain[detector] = max(drain.get(detector, 0.), min(6., 8. * count * 7.26 / length))
                 self.communications += 1
+        if self.meter:
+            self.meter.update(observed, self.gates["67"].active, self.gates)
         return approaches, crossing
 
     def summary(self):
-        return dict(super().summary(), coordinated_links=len(self.links),
+        activity = (dict(v76_hold_steps=self.meter.hold_steps, v76_drain_steps=self.meter.drain_steps)
+                    if self.meter else {})
+        return dict(super().summary(), **activity, coordinated_links=len(self.links),
                     queue_messages=self.communications, lane_holds_67=self.guard.starts,
                     guard67=self.guard.mode, headway_alerts_67=self.guard.alerts,
                     reservation_windows=sum(g.windows for g in self.gates.values()))

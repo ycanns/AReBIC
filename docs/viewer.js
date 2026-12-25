@@ -28,6 +28,7 @@ const priorityChanges = new Map([
   ["32", "우측 분기 연결부를 두 차로 폭인 7 m만큼 오른쪽으로 옮겨 도로망 변환 중 생긴 교차를 없앴습니다."],
   ["82", "두 분기 경로가 아직 갈라지지 않은 교차로 내부 직진 차로에서만 승용차의 오른쪽 차로 변경을 제한했습니다."],
   ["299", "299번과 300번을 한 교차로로 연결했습니다. 원본의 상충 구역을 해석해 511→341 차량이 교차로에 진입하기 전에 340→342의 두 직진 차로에 양보하도록 설정했습니다. 직진 차량은 후미가 구역을 벗어날 때까지 차로를 유지합니다."],
+  ["302", "349→348 직진 차량의 교차로 내부 차로변경을 제한하고, 344번에서 오는 차량은 진입 전에 양보하도록 했습니다. 정체 때 두 직진 경로가 겹치는 내부 공간을 하나의 상충 구역으로 처리합니다."],
   ["335", "교차로 내부의 대기 공간이 짧아 v546에서 회전하는 두 경로 모두 교차로 진입 전에 양보하도록 바꿨습니다."]
 ]);
 const pointers = new Map();
@@ -35,6 +36,7 @@ let readGeneration = 0, buffering = false, pooled = false;
 let scrubTimer;
 let conflicts = [], selectedEvent = -1, eventFrame = -1;
 let pairRecords = [];
+let queueSeries = "slow76";
 
 function valid(record, remote = false) {
   const list = Array.isArray;
@@ -117,6 +119,7 @@ function prepareJunctions(nodes, priorityNodes) {
   el("junctionControls").hidden = !junctions.length;
   el("priorityGuide").hidden = !priority.length;
   el("stopGuide").hidden = !data.stops || demos !== bundled || !signals.length;
+  el("exitGuide").hidden = !pairRecords.includes(data) || !data.exitStudy;
   selectedJunction = junctions.find(n => n.id === selectedJunction?.id) ?? null;
   if (selectedJunction) menu.value = selectedJunction.id;
   showJunctionReport();
@@ -157,6 +160,8 @@ function showJunctionReport() {
   const panel = el("junctionReport");
   panel.hidden = true;
   el("siteTools").hidden = true;
+  el("exitLive").hidden = true;
+  el("junction302").hidden = true;
   priorReplay.select(selectedJunction?.priority ? selectedJunction.id : null);
   if (demos !== bundled || networkOf(data) === "single") return;
   const node = selectedJunction;
@@ -166,9 +171,15 @@ function showJunctionReport() {
     el("junctionScope").textContent = node.id === "299" ? "299·300번 상충 구역" : node.id + "번 우선통행 교차로";
     el("reportRun").textContent = "모든 방식 공통 · 신호 없이 우선통행";
     el("priorityNote").textContent = priorityChanges.get(node.id);
-    if (node.id === "299" && pairRecords.includes(data)) {
+    if (["299", "302"].includes(node.id) && pairRecords.includes(data)) {
       el("reportRun").textContent = modeTitle(data) + " · 시드 " + data.seed + " · 전체 1시간";
       showSiteTools();
+      if (node.id === "302") {
+        el("junction302").hidden = false;
+        const row = data.exitStudy?.row;
+        el("current302").textContent = row ? "시드 1 · 반경 30 m 교차형 상충 " +
+          row.j302_crossing.toLocaleString("ko-KR") + "건 · SUMO 충돌 " + row.j302_collisions + "건" : "";
+      }
     }
     panel.hidden = false;
     return;
@@ -200,8 +211,51 @@ function showJunctionReport() {
   const last = node && data.stops[node.id].last_entry_s;
   if (entries && Number.isFinite(last)) status.push("마지막 진입 " + last.toLocaleString("ko-KR") + "초");
   el("entryStatus").textContent = status.join(" · ");
-  if (node?.id === "67" && pairRecords.includes(data)) showSiteTools();
+  if (node?.id === "67" && pairRecords.includes(data)) {
+    showSiteTools();
+    if (data.exitStudy) showQueue();
+  }
   panel.hidden = false;
+}
+
+function updateQueue() {
+  if (el("exitLive").hidden || !data.exitStudy) return;
+  const [outer, inner] = data.exitStudy.row[queueSeries][frame];
+  el("exitNow").textContent = "v76 · 0번 차로 " + outer + "대 · 1번 차로 " + inner + "대";
+  const x = 600 * frame / (data.frames.length - 1);
+  for (const key of ["x1", "x2"]) el("exitCursor").setAttribute(key, x);
+}
+
+function showQueue() {
+  const slow = queueSeries === "slow76";
+  el("queueMotion").setAttribute("aria-pressed", slow);
+  el("queueStop").setAttribute("aria-pressed", !slow);
+  const series = data.exitStudy[queueSeries];
+  const peak = Math.max(...series), peakFrame = series.indexOf(peak);
+  // Use a common y scale when switching controllers. Each 30-second
+  // column keeps the largest single measurement in that interval.
+  const metric = slow ? "v76_max_queue_vehicles" : "v76_max_stopped_vehicles";
+  const ceiling = Math.max(1, ...pairRecords.map(r => r.exitStudy?.row[metric] ?? 0));
+  const peaks = Array(120).fill(0);
+  series.forEach((count, i) => {
+    const column = Math.floor(i * peaks.length / series.length);
+    peaks[column] = Math.max(peaks[column], count);
+  });
+  el("exitBars").setAttribute("d", peaks.map((count, i) =>
+    "M" + i * 5 + " 40v-" + (count * 40 / ceiling) + "h4V40Z").join(""));
+  el("exitRange").textContent = (slow ? "두 차로 중 큰 값" : "두 차로 합계") + " · 30초별 최대 · 0~" + ceiling + "대";
+  el("exitLive").hidden = false;
+  const button = el("jumpPeak");
+  button.disabled = peak === 0;
+  button.textContent = button.disabled ? (slow ? "저속 차량 없음" : "정지 차량 없음")
+    : (slow ? "저속" : "정지") + " 최대 " + peak + "대 · " + data.frames[peakFrame][0] + "초로 이동";
+  button.onclick = () => {
+    goToJunction(selectedJunction);
+    selectFrame(peakFrame);
+    setPlaying(false);
+    cars.scrollIntoView({block: "center"});
+  };
+  updateQueue();
 }
 
 function showSiteTools() {
@@ -211,13 +265,15 @@ function showSiteTools() {
   el("switchController").onclick = () => load(networkOf(other) + "_" + policyOf(other));
   const crossing = selectedJunction.id === "299";
   const radius = el("siteRadius");
-  radius.hidden = crossing;
+  const menu = el("siteEvent");
+  radius.hidden = selectedJunction.id !== "67";
+  menu.hidden = selectedJunction.id === "302";
+  if (menu.hidden) return;
   const wide = !crossing && radius.value === "100";
   const key = crossing ? "crossing299" : wide ? "indices" : "indices30";
   const kind = crossing ? "crossing" : "rear end";
   // Use the exact SSAM selection. The replay rounds its coordinates to 1 cm.
   const ids = window.AREBIC_PAIRED[key]?.[networkOf(data)]?.[policyOf(data)];
-  const menu = el("siteEvent");
   menu.hidden = !Array.isArray(ids) || ids.some(i => conflicts[i]?.type !== kind);
   if (menu.hidden) return;
   menu.disabled = !ids.length;
@@ -378,6 +434,11 @@ function drawRoads(repaint = true) {
   }
   if (close) {
     c.lineCap = "butt";
+    if (selectedJunction?.id === "67" && pairRecords.includes(data) && data.map.exit76?.length) {
+      c.lineWidth = 3.35;
+      c.strokeStyle = "#097e76";
+      c.stroke(pathFor(data.map.exit76.map(lineBounds)));
+    }
     c.strokeStyle = "#a7bcc5";
     c.lineWidth = Math.max(0.16, 0.9 / scale);
     c.setLineDash([3, 4]);
@@ -388,7 +449,7 @@ function drawRoads(repaint = true) {
     c.stroke(close.stops);
   }
   c.restore();
-  if (pairRecords.includes(data) && ["67", "299"].includes(selectedJunction?.id)) {
+  if (pairRecords.includes(data) && ["67", "299", "302"].includes(selectedJunction?.id)) {
     const x = (selectedJunction.x - focus[0]) * scale, y = (focus[1] - selectedJunction.y) * scale;
     c.save();
     c.strokeStyle = "#ffcf89";
@@ -767,6 +828,7 @@ function selectFrame(i, scrubbing = false) {
   if (scrubTimer) clearTimeout(scrubTimer);
   const generation = ++readGeneration;
   frame = i;
+  updateQueue();
   if (streamed()) window.AREBIC_STREAM?.hydrate?.(data, i);
   const row = data.frames[i];
   const [time, count, vehicles] = row;
@@ -961,7 +1023,7 @@ function modeTitle(record) {
 
 function regionalControlText() {
   if (policyOf(data) === "improved") {
-    return "개선 AReBIC은 상충 구간의 점유 시간을 예약하고, 인접 교차로의 대기열을 고려해 진입 순서와 CV의 접근 속도를 조정합니다. 67번에서는 경로상 필요한 차로 변경을 허용하고 불필요한 변경을 제한합니다. 노란 테두리는 진입 허가를 받은 차량입니다.";
+    return "개선 AReBIC은 상충 구간의 점유 시간을 예약하고, 인접 교차로의 대기열을 고려해 진입 순서와 CV의 접근 속도를 조정합니다. 67번은 출구 v76의 차로별 여유와 이미 허가한 차량을 확인해 다음 진입을 조절합니다. 하류의 102번은 v77 대기열의 통과 순위를 높입니다. 노란 테두리는 진입 허가를 받은 차량입니다.";
   }
   if (data.mode === "arebic") {
     return "신호 교차로마다 AReBIC이 차량별 이동 경로의 상충을 확인해 진입을 허가하고 CV에 목표 속도를 보냅니다. 노란 테두리는 진입 허가를 받은 차량입니다.";
@@ -1088,53 +1150,61 @@ function showPolicies(local) {
   el("policyIncidents").hidden = !rows.some(row => row.collisions || row.teleports);
 }
 
-function showVariants(network, seed, references) {
-  const entries = (window.AREBIC_VARIANTS || []).filter(r => r.network === network && r.seed === seed);
-  const names = [
-    ["baseline", "기존 AReBIC"], ["off", "직전 개선형"],
-    ["lanes", "차로 유지 추가"], ["warning", "안전거리 안내까지 추가"]
-  ];
-  const rows = names.map(([key]) => entries.find(r => r.variant === key));
-  // Older cached variants must not accompany a freshly published pair.
-  const box = el("variantStudy");
+function showExits(network, seed, references, controllers) {
+  const box = el("exitStudy");
   box.hidden = true;
+  const entries = window.AREBIC_EXITS?.rows;
+  if (!Array.isArray(entries)) return;
+  const rows = ["baseline", "previous", "improved"].map(variant => entries.find(r =>
+    r.network === network && r.seed === seed && r.variant === variant));
+  // The previous controller is rerun on this road layout, never borrowed
+  // from the old study. Only the two endpoint policies have playback data.
   if (!rows.every(r => r && r.network_sha256 === references[0].network_sha256 &&
-      r.demand_sha256 === references[0].demand_sha256) ||
-      ![rows[0], rows[3]].every((r, i) => ["arrived", "ssam_conflicts", "j67_rear_end_30m",
-        "j67_entries", "j299_crossing", "total_delay_s"].every(k => r[k] === references[i][k]))) return;
-  const body = el("variantBody");
-  body.replaceChildren();
-  const metrics = [
-    ["j67_entries", 0], ["j67_stop_pct", 1], ["changes", 0], ["j67_rear_end_30m", 0],
-    ["j67_rear_end_30m_per_1000_entries", 2], ["delay_per_request_s", 1], ["collisions", 0]
-  ];
-  const peak = Math.max(1, ...rows.map(row => row.j67_rear_end_30m_per_1000_entries));
-  rows.forEach((row, i) => {
-    const tr = document.createElement("tr");
-    const name = document.createElement("th");
-    name.scope = "row";
-    name.textContent = names[i][1];
-    tr.append(name);
-    for (const [key, digits] of metrics) {
-      const cell = document.createElement("td");
-      const value = row[key];
-      cell.textContent = Number.isFinite(value) ? value.toLocaleString("ko-KR",
-        {minimumFractionDigits: digits, maximumFractionDigits: digits}) : "–";
-      if (key === "j67_rear_end_30m_per_1000_entries" && Number.isFinite(value)) {
-        cell.style.setProperty("--bar", (value / peak * 100) + "%");
-        cell.className = "exposureBar";
-      }
-      tr.append(cell);
-    }
-    body.append(tr);
-  });
-  const count = n => n.toLocaleString("ko-KR");
-  const pair = field => count(rows[0][field]) + " → " + count(rows[3][field]);
-  el("crossingExposure").textContent = "299·300번 통과 대수는 기존형에서 개선형 순으로 직진 " +
-    pair("j299_major_passed") + "대, 양보 차로 " + pair("j299_minor_passed") +
-    "대입니다. 양보 차로 진입로에서 정지한 시간의 합은 " + pair("j299_minor_stopped_s") + "대·초입니다.";
-  el("variantCaption").textContent = (network === "va" ? "VA 전체망" : "VA 부분망") +
-    (seed === "pooled" ? " · 시드 1~3 합산" : " · 시드 " + seed);
+      r.demand_sha256 === references[0].demand_sha256 && r.requested === references[0].requested) ||
+      ![rows[0], rows[2]].every((r, i) => ["arrived", "ssam_conflicts", "j67_rear_end_30m",
+        "j67_entries", "j299_crossing", "total_delay_s", "collisions"].every(k => r[k] === references[i][k]))) return;
+  el("exitTitle").textContent = "v76 대기행렬과 302번 안전성 · " + (seed === "pooled" ? "시드 1~3 합산" : "시드 " + seed);
+  const playback = [controllers[0], null, controllers[1]];
+  const labels = ["기존형", "직전 개선형", "이번 개선형"];
+  metricTable("exitQueue", playback, rows, [
+    ["저속 대기행렬 2대 이상", "초", "v76_queue_s", 1, true],
+    ["누적 저속 주행시간", "대·초", "v76_slow_vehicle_s", 1],
+    ["한 차로 이상 막힘", "초", "v76_blocked_s", 1],
+    ["두 차로 모두 막힘", "초", "v76_both_blocked_s", 1],
+    ["67번 내부까지 정지", "초", "v76_spillback_s", 1],
+    ["두 차로 최대 동시 정지", "대", "v76_max_stopped_vehicles"],
+    ["차로별 최장 저속 대기행렬", "m", "v76_max_queue_m", 2],
+    ["차로별 최대 저속 대기", "대", "v76_max_queue_vehicles"],
+    ["정지한 통행", "회", "v76_stopped_visits"],
+    ["진입 대비 정지율", "%", "v76_stop_pct", 2],
+    ["누적 정지시간", "대·초", "v76_stopped_s", 1],
+    ["통과 차량 평균 소요시간", "초", "v76_mean_passage_s", 2],
+    ["누적 통과시간", "대·초", "v76_passage_s", 1],
+    ["진입", "회", "v76_entries"],
+    ["통과", "회", "v76_passed"],
+    ["종료 시 남은 차량", "대", "v76_pending"],
+    ["관측 중단", "회", "v76_interrupted"]
+  ], labels);
+  metricTable("exitSafety", playback, rows, [
+    ["67번 반경 30 m 추돌형", "건", "j67_rear_end_30m"],
+    ["반경 30 m 중 v76 관련", "건", "v76_rear_end_30m"],
+    ["반경 30 m 중 두 차량 모두 v76", "건", "v76_both_rear_end_30m"],
+    ["v76 관련 전체 추돌형", "건", "v76_rear_end"],
+    ["두 차량 모두 v76", "건", "v76_both_rear_end"],
+    ["v76 관련 추돌형 상충률", "건/1,000회 진입", "v76_rear_per_1000_visits", 2],
+    ["302번 반경 30 m 교차형", "건", "j302_crossing"],
+    ["302번 반경 30 m SUMO 충돌", "건", "j302_collisions"],
+    ["302번 349→348 통과", "회", "j302_major_passed", 0, true],
+    ["302번 344→347 통과", "회", "j302_minor_passed", 0, true],
+    ["302번 349→348 내부 정지", "대·초", "j302_major_stopped_s", 1],
+    ["302번 344→347 내부 정지", "대·초", "j302_minor_stopped_s", 1],
+    ["67번 진입", "회", "j67_entries"],
+    ["67번 진입 전 정지율", "%", "j67_stop_pct", 2],
+    ["도로망 요청당 지체", "초", "delay_per_request_s", 2],
+    ["도로망 도착", "대", "arrived"],
+    ["도로망 SSAM 상충", "건/1,000대·km", "ssam_per_1000_vehicle_km", 2],
+    ["도로망 충돌", "건", "collisions"]
+  ], labels);
   box.hidden = false;
 }
 
@@ -1154,7 +1224,7 @@ function showPair(network, records, requested) {
         row.j67_entries !== controllers[i].stops?.["67"]?.entries));
   })) return;
   pairRecords = controllers;
-  showVariants(network, seed, rows);
+  showExits(network, seed, rows, controllers);
   el("pairReview").hidden = false;
   el("pairTitle").textContent = "기존 AReBIC과 개선 AReBIC 비교 · " + (pooled ? "시드 1~3 합산" : "시드 " + seed);
   el("pairScope").textContent = network === "va" ? "VA 전체망" : "VA 부분망";
@@ -1200,14 +1270,14 @@ function showPair(network, records, requested) {
   ]);
 }
 
-function metricTable(id, records, rows, metrics) {
+function metricTable(id, records, rows, metrics, labels = records.map(modeTitle)) {
   const table = el(id);
   const heading = document.createElement("tr");
-  for (const record of [null, ...records]) {
+  for (const [column, label] of ["지표", ...labels].entries()) {
     const cell = document.createElement("th");
     cell.scope = "col";
-    cell.textContent = record ? modeTitle(record) : "지표";
-    if (record === data) cell.className = "chosen";
+    cell.textContent = label;
+    if (column && records[column - 1] === data) cell.className = "chosen";
     heading.append(cell);
   }
   table.tHead.replaceChildren(heading);
@@ -1243,7 +1313,7 @@ function metricTable(id, records, rows, metrics) {
         cell.append(delta);
         if (peak && Number.isFinite(value)) cell.style.setProperty("--bar", (100 * value / peak) + "%");
       }
-      if (["collisions", "teleports", "j67_collisions_30m", "j299_collisions"].includes(key) && value > 0) {
+      if (["collisions", "teleports", "j67_collisions_30m", "j299_collisions", "j302_collisions"].includes(key) && value > 0) {
         cell.classList.add("incident");
       }
       row.append(cell);
@@ -1391,12 +1461,13 @@ el("junction").onchange = event => {
   else zoomAt(0);
 };
 el("busy").onclick = busyJunction;
-for (const id of ["67", "299"]) {
+for (const id of ["67", "299", "302"]) {
   el("zoom" + id).onclick = () => {
     const site = junctions.find(node => node.id === id);
     if (site) {
       goToJunction(site);
-      cars.scrollIntoView({block: "center"});
+      if (id === "302") el("cause302").open = true;
+      (id === "302" ? el("junction302") : cars).scrollIntoView({block: "center"});
     }
   };
 }
@@ -1405,6 +1476,8 @@ el("siteRadius").onchange = () => {
   showSiteTools();
   drawCars();
 };
+el("queueMotion").onclick = () => { queueSeries = "slow76"; showQueue(); };
+el("queueStop").onclick = () => { queueSeries = "q76"; showQueue(); };
 el("incident").onchange = event => {
   const i = Number(event.target.value);
   const hit = data.incidents?.[i];
