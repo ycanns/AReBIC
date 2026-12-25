@@ -6,7 +6,7 @@ directory, previously computed with python -m arebic.stops.
 
 Use the SSAM minimum-PET point within 100 m of signal 67 with nested 30 m
 and 50 m counts to show sensitivity to the radius. Separately count crossing
-conflicts within 30 m of priority node 299, including nearby node 300.
+conflicts within 30 m of the retained 299 anchor for the 299/300 conflict area.
 Spatial proximity alone does not establish road connectivity or elevation.
 """
 
@@ -29,6 +29,7 @@ SEEDS = (1, 2, 3)
 POLICIES = ("arebic", "improved")
 RADIUS_M = 100
 J299_RADIUS_M = 30
+INDEX_KEYS = ("indices", "indices30", "crossing299")
 TYPES = ("rear end", "crossing", "lane change")
 SETTINGS = dict(duration=3600, step=.5, scale=1., penetration=.5, threads=1, mode="arebic",
                 backend="cpu", regional_plan="fixed", selected_plan=False, ssam=True,
@@ -37,6 +38,8 @@ METRICS = ("requested", "not_departed", "departed", "in_network", "arrived",
            "total_delay_s", "system_time_s", "total_duration_s", "total_waiting_s",
            "vehicle_km", "collisions", "teleports", "ssam_conflicts", "grants", "speed_commands")
 COOPERATION = ("coordinated_links", "queue_messages", "reservation_windows")
+SITE_CONTROLS = ("lane_holds_67", "headway_alerts_67")
+ACTIVE_CONTROLS = {"off": (), "lanes": ("lane_holds_67",), "warning": SITE_CONTROLS}
 COUNTS = ("entries", "stopped", "rolling", "pending", "pending_stopped", "interrupted")
 
 
@@ -73,16 +76,17 @@ def _ssam(directory, summary, center, center299):
                 time = round(float(r["Time (min TTC)"]) + summary["step"], 6)
                 if not 0 <= time <= summary["duration"]:
                     raise ValueError("Invalid SSAM event time")
-                events.append((time, rear))
+                core = rear and distance <= 30
+                crossing299 = (kind == "crossing" and _distance(
+                    center299, r["X (min PET)"], r["Y (min PET)"]) <= J299_RADIUS_M)
+                events.append((time, rear, core, crossing299))
                 if near:
                     local[kind] += 1
-                if kind == "crossing" and _distance(
-                        center299, r["X (min PET)"], r["Y (min PET)"]) <= J299_RADIUS_M:
-                    local["j299_crossing"] += 1
+                local["j299_crossing"] += crossing299
                 if rear:
                     # One pair may have several interactions within the hour.
                     pairs.add(tuple(sorted((r["FristVID"], r["SecondVID"]))))
-                    local["30m"] += distance <= 30
+                    local["30m"] += core
                     local["50m"] += distance <= 50
                     speed, braking = float(r["MaxS"]), float(r["MaxD"])
                     if not (math.isfinite(speed) and math.isfinite(braking) and speed >= 0):
@@ -91,15 +95,19 @@ def _ssam(directory, summary, center, center299):
                     local["low_speed"] += speed < 4
                     local["hard_braking"] += braking < -4
                     local["short_ttc"] += float(r["TTC"]) < .5
+                    local["30m_hard_braking"] += core and braking < -4
+                    local["30m_short_ttc"] += core and float(r["TTC"]) < .5
     events.sort(key=lambda item: item[0])
-    indices = [index for index, (_, rear) in enumerate(events) if rear]
+    indices = {key: [i for i, event in enumerate(events) if event[column]]
+               for column, key in enumerate(INDEX_KEYS, 1)}
     counts = dict(j67_ssam_conflicts=sum(local[k] for k in TYPES), j67_rear_end_pairs=len(pairs),
                   j299_crossing=local["j299_crossing"])
     for kind in TYPES:
         key = kind.replace(" ", "_")
         counts[key] = data["ssam_by_type"].get(kind, 0)
         counts["j67_" + key] = local[kind]
-    for flag in ("30m", "50m", "low_speed", "hard_braking", "short_ttc"):
+    for flag in ("30m", "50m", "low_speed", "hard_braking", "short_ttc",
+                 "30m_hard_braking", "30m_short_ttc"):
         counts["j67_rear_end_" + flag] = local[flag]
     return counts, indices
 
@@ -134,8 +142,12 @@ def _rates(row):
 
     # The baseline has no window or coordination counters. Represent absent
     # measurements as null in the viewer and blank in the CSV.
-    for key in COOPERATION:
+    for key in COOPERATION + SITE_CONTROLS:
         row.setdefault(key, None)
+    row["guard67"] = None
+    if row.get("policy") == "improved":
+        row["guard67"] = ("warning" if row["headway_alerts_67"] is not None else
+                          "lanes" if row["lane_holds_67"] is not None else "off")
     row.update(delay_per_request_s=rate("total_delay_s", "requested"),
                mean_duration_s=rate("total_duration_s", "arrived"),
                mean_waiting_s=rate("total_waiting_s", "arrived"),
@@ -145,7 +157,8 @@ def _rates(row):
                lane_change_per_1000_vehicle_km=rate("lane_change", "vehicle_km", 1000),
                stop_pct=rate("stopped", "entries", 100),
                j67_stop_pct=rate("j67_stopped", "j67_entries", 100),
-               j67_rear_end_per_1000_entries=rate("j67_rear_end", "j67_entries", 1000))
+               j67_rear_end_per_1000_entries=rate("j67_rear_end", "j67_entries", 1000),
+               j67_rear_end_30m_per_1000_entries=rate("j67_rear_end_30m", "j67_entries", 1000))
     return row
 
 
@@ -159,7 +172,8 @@ def _trial(directory, settings, network, cached):
             or summary.get("ssm_conflicts") is not None):
         raise ValueError(f"Wrong controller or additional safety instrument in {directory}")
     improved = summary["policy"] == "improved"
-    if not improved and any(summary.get(k) is not None for k in COOPERATION):
+    if not improved and (summary.get("guard67") or
+                         any(summary.get(k) is not None for k in COOPERATION + SITE_CONTROLS)):
         raise ValueError(f"Unexpected cooperation in baseline {directory}")
     # These are full-demand, 50% CV runs. Both controllers must have issued
     # real grants and speed advice, and the improved one must have coordinated.
@@ -190,8 +204,25 @@ def _trial(directory, settings, network, cached):
     counts = {k: summary[k] for k in METRICS}
     if improved:
         counts.update({k: summary[k] for k in COOPERATION})
-    counts["j67_collisions"] = sum(
-        _distance(center, *event.get("colliderFront").split(",")[:2]) <= RADIUS_M for event in events)
+        # Early cooperative and lane-only runs predate the explicit mode.
+        legacy = "lanes" if "lane_holds_67" in summary else "off"
+        guard = summary.get("guard67") or legacy
+        if guard not in ACTIVE_CONTROLS:
+            raise ValueError(f"Unexpected 67 control in {directory}")
+        for key in SITE_CONTROLS:
+            if key in ACTIVE_CONTROLS[guard]:
+                if type(summary.get(key)) is not int or summary[key] < 0:
+                    raise ValueError(f"Invalid activity for {key} in {directory}")
+                counts[key] = summary[key]
+            elif summary.get(key, 0) != 0:
+                raise ValueError(f"Unexpected activity for {key} in {directory}")
+    # SUMO reports the collider's front point. Keep these actual simulator
+    # collisions distinct from the SSAM minimum-PET surrogate observations.
+    fronts = [event.get("colliderFront").split(",")[:2] for event in events]
+    distances = [_distance(center, *point) for point in fronts]
+    counts["j67_collisions"] = sum(d <= RADIUS_M for d in distances)
+    counts["j67_collisions_30m"] = sum(d <= 30 for d in distances)
+    counts["j299_collisions"] = sum(_distance(center299, *point) <= J299_RADIUS_M for point in fronts)
     types, indices = _ssam(directory, summary, center, center299)
     counts.update(types)
     rows = _observations(directory, summary, signals, cached)
@@ -216,10 +247,10 @@ def _paired_inputs(before, after):
 
 def analyze(before, after, *, cached_stops=False):
     """Keep the seed rows and compute pooled ratios from totals, not per-seed rates."""
-    rows, observations, indices = [], [], {}
+    rows, observations = [], []
+    indices = {key: {network: {} for network in NETWORKS} for key in INDEX_KEYS}
     for network in NETWORKS:
         totals = {policy: Counter() for policy in POLICIES}
-        indices[network] = {}
         net, digest, links = None, None, None
         for seed in SEEDS:
             paths = [Path(root) / network / f"seed-{seed}" / policy
@@ -236,10 +267,13 @@ def analyze(before, after, *, cached_stops=False):
                 counts, local, visits = _trial(path, settings, net, cached_stops)
                 observations.extend(visits)
                 if seed == 1:
-                    indices[network][policy] = local
+                    for key in INDEX_KEYS:
+                        indices[key][network][policy] = local[key]
                 if policy == "improved":
                     if links is not None and counts["coordinated_links"] != links:
                         raise ValueError(f"Coordinated link count changed across seeds for {network}")
+                    if links is not None and any((k in counts) != (k in totals[policy]) for k in SITE_CONTROLS):
+                        raise ValueError(f"Site control measurements changed across seeds for {network}")
                     links = counts["coordinated_links"]
                 totals[policy].update(counts)
                 rows.append(_rates(dict(settings, network_sha256=digest, **counts)))
@@ -256,7 +290,7 @@ def analyze(before, after, *, cached_stops=False):
         row.update(replications=len(SEEDS) if row["seed"] == "pooled" else 1,
                    radius_m=RADIUS_M, j299_radius_m=J299_RADIUS_M, **context)
     return dict(junction="67", radius_m=RADIUS_M, j299_radius_m=J299_RADIUS_M, settings=SETTINGS, rows=rows,
-                indices=indices), observations
+                **indices), observations
 
 
 def publish(report, observations, output, *, write_json=False):

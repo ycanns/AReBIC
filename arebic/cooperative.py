@@ -12,6 +12,7 @@ import traci.constants as tc
 
 from .controller import Plan, CLEARANCE_S
 from .va_control import RegionalController
+from .lane_guard import LaneGuard
 
 LOOKAHEAD_M = 38.0
 HORIZON_M = 300.
@@ -195,7 +196,7 @@ class WindowGate:
 class CooperativeController(RegionalController):
     """Share downstream queue estimates before any gate is updated."""
 
-    def __init__(self, path, events, step):
+    def __init__(self, path, events, step, guard67="warning"):
         super().__init__(path, events)
         self.gates = {j: WindowGate(node, step) for j, node in self.nodes.items()}
         self.links = neighbours(path, self.nodes)
@@ -205,7 +206,9 @@ class CooperativeController(RegionalController):
                           for (src, _), movements in n.movements.items()}
         # A turn may be split into several SUMO internal lanes. Positions
         # restart at zero on each part, so measure to the end of the chain.
-        lanes = {l.get("id"): float(l.get("length")) for l in ET.parse(path).iter("lane")}
+        net = ET.parse(path)
+        self.guard = LaneGuard(self.nodes["67"], net, step, guard67)
+        lanes = {l.get("id"): float(l.get("length")) for l in net.iter("lane")}
         self.to_end = {}
         for node in self.nodes.values():
             lengths = Counter()
@@ -214,15 +217,20 @@ class CooperativeController(RegionalController):
                 self.to_end[lane] = lengths[i]
 
     def _observe(self, now, vehicles):
+        self.guard.restore_labels(vehicles)
         approaches, crossing = super()._observe(now, vehicles)
         # A queue remains visible to its neighbours even when a full
         # exit has removed the entire lane from the current candidate set.
         queues = Counter()
-        for data in vehicles.values():
+        local = {}
+        for vid, data in vehicles.items():
+            if data[tc.VAR_LANE_ID] in self.guard.lanes:
+                local[vid] = data
             if data[tc.VAR_SPEED] < 4.:
                 lane = self.monitored.get(data[tc.VAR_LANE_ID])
                 if lane and lane[2] - data[tc.VAR_LANEPOSITION] <= 91.44:
                     queues[lane[0], lane[1]] += 1
+        self.lane_holds = self.guard.update(local, vehicles)
         for j, gate in self.gates.items():
             gate.backlog.clear()
             gate.drain.clear()
@@ -248,5 +256,6 @@ class CooperativeController(RegionalController):
 
     def summary(self):
         return dict(super().summary(), coordinated_links=len(self.links),
-                    queue_messages=self.communications,
+                    queue_messages=self.communications, lane_holds_67=self.guard.starts,
+                    guard67=self.guard.mode, headway_alerts_67=self.guard.alerts,
                     reservation_windows=sum(g.windows for g in self.gates.values()))

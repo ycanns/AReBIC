@@ -57,7 +57,8 @@ class PairedTests(unittest.TestCase):
                        ssam_min_ttc_s=.2, ssam_min_pet_s=1, ssam_by_type={"rear end": 3, "crossing": 1},
                        ssam_trajectory={"timesteps": 7200, "vehicles": 5})
         if policy == "improved":
-            summary.update(improved=True, coordinated_links=3, queue_messages=10, reservation_windows=6)
+            summary.update(improved=True, coordinated_links=3, queue_messages=10, reservation_windows=6,
+                           guard67="warning", lane_holds_67=seed, headway_alerts_67=0)
         (path / "summary.json").write_text(json.dumps(summary))
         stops.save([dict(**attrs, junction="67", entries=seed, stopped=1, rolling=seed - 1,
                          pending=3, pending_stopped=2, interrupted=0, last_entry_s=3599)],
@@ -69,15 +70,19 @@ class PairedTests(unittest.TestCase):
     def test_exact_radius_stable_indices_and_different_exposures(self):
         report, visits = self.read()
         self.assertEqual(report["indices"]["va"]["improved"], [1, 3])
+        self.assertEqual(report["indices30"]["va"]["improved"], [])
+        self.assertEqual(report["crossing299"]["va"]["improved"], [0])
         self.assertEqual(len(visits), 4)
         pooled = report["rows"][-1]
         self.assertEqual((pooled["seed"], pooled["policy"]), ("pooled", "improved"))
         self.assertEqual((pooled["grants"], pooled["speed_commands"]), (3, 30))
         self.assertEqual(pooled["coordinated_links"], 3)
         self.assertEqual((pooled["queue_messages"], pooled["reservation_windows"]), (20, 12))
+        self.assertEqual((pooled["lane_holds_67"], pooled["headway_alerts_67"]), (3, 0))
+        self.assertEqual(pooled["guard67"], "warning")
         for row in report["rows"]:
             if row["policy"] == "arebic":
-                for key in paired.COOPERATION:
+                for key in paired.COOPERATION + paired.SITE_CONTROLS:
                     self.assertIsNone(row[key])
         self.assertEqual(pooled["j67_rear_end_pairs"], 2)
         self.assertEqual(pooled["j67_rear_end"], 4)
@@ -118,18 +123,51 @@ class PairedTests(unittest.TestCase):
         for key, value in (("step", 1), ("improved", False), ("ssm_conflicts", 0),
                            ("arrived", 5), ("ssam_conflicts", 1), ("collisions", 0),
                            ("grants", 2), ("speed_commands", 0), ("coordinated_links", -1),
-                           ("queue_messages", None), ("reservation_windows", 0),
+                           ("queue_messages", None), ("reservation_windows", 0), ("lane_holds_67", -1),
                            ("demand_sha256", "wrong")):
             path.write_text(json.dumps(dict(valid, **{key: value})))
             with self.subTest(key=key), self.assertRaises(ValueError) as error:
                 self.read()
             self.assertNotIn("Stale", str(error.exception))
 
+    def test_measurement_presence_must_match_across_seeds(self):
+        path = self.path / "summary.json"
+        summary = json.loads(path.read_text())
+        del summary["headway_alerts_67"]
+        del summary["guard67"]
+        path.write_text(json.dumps(summary))
+        os.utime(self.path / "stops.csv", None)
+        with self.assertRaisesRegex(ValueError, "Site control measurements changed"):
+            self.read()
+
+    def test_inactive_alerts_and_legacy_trials_remain_distinct_from_zero(self):
+        paths = list(self.after.rglob("summary.json"))
+        for guard in ("lanes", "off"):
+            for i, path in enumerate(paths):
+                summary = json.loads(path.read_text())
+                if i == 0:
+                    summary.pop("guard67", None)
+                    summary.pop("headway_alerts_67", None)
+                    if guard == "off":
+                        summary.pop("lane_holds_67")
+                else:
+                    summary["guard67"] = guard
+                    if guard == "off":
+                        summary["lane_holds_67"] = 0
+                path.write_text(json.dumps(summary))
+                os.utime(path.parent / "stops.csv", None)
+            report, _ = self.read()
+            total = report["rows"][-1]
+            self.assertEqual(total["guard67"], guard)
+            self.assertEqual(total["lane_holds_67"], 3 if guard == "lanes" else None)
+            self.assertIsNone(total["headway_alerts_67"])
+
     def test_zero_exposure_and_confirmed_empty_ssam(self):
         row = paired._rates(dict.fromkeys((
             "requested", "entries", "arrived", "vehicle_km", "j67_entries"), 0))
         self.assertIsNone(row["j67_stop_pct"])
         self.assertIsNone(row["j67_rear_end_per_1000_entries"])
+        self.assertIsNone(row["j67_rear_end_30m_per_1000_entries"])
         self.assertIsNone(row["ssam_per_1000_vehicle_km"])
         (self.path / "ssam.csv").unlink()
         empty = dict(ssam_conflicts=0, ssam_by_type={}, ssam_min_ttc_s=None, ssam_min_pet_s=None)
@@ -138,13 +176,15 @@ class PairedTests(unittest.TestCase):
         (self.path / "ssam.log").write_text("arg 3: ttc=1.5\narg 4: pet=5.0\nAnalysis complete.\n"
                                            "No conflicts to export to a .csv file.\n")
         counts, indices = paired._ssam(self.path, empty, (0, 0), (200, 0))
-        self.assertEqual((counts["rear_end"], indices), (0, []))
+        self.assertEqual(counts["rear_end"], 0)
+        self.assertEqual(indices, dict(indices=[], indices30=[], crossing299=[]))
 
     def test_crossing_diagnostic_uses_raw_min_pet_point_and_own_radius(self):
         summary = json.loads((self.path / "summary.json").read_text())
         # Moving node 299 just beyond 30 m must not change the main 67 counts.
-        counts, _ = paired._ssam(self.path, summary, (300, 400), (300, 430.001))
+        counts, ids = paired._ssam(self.path, summary, (300, 400), (300, 430.001))
         self.assertEqual((counts["j299_crossing"], counts["j67_crossing"]), (0, 1))
+        self.assertEqual(ids["crossing299"], [])
         # A rear-end event directly at 299 is not a crossing.
         counts, _ = paired._ssam(self.path, summary, (300, 400), (240, 320))
         self.assertEqual(counts["j299_crossing"], 0)
@@ -152,8 +192,32 @@ class PairedTests(unittest.TestCase):
     def test_nested_rear_end_radii_include_exact_boundary(self):
         summary = json.loads((self.path / "summary.json").read_text())
         for y, expected in ((470, (1, 2)), (450, (0, 1)), (449.999, (0, 0))):
-            counts, _ = paired._ssam(self.path, summary, (300, y), (1000, 1000))
+            counts, ids = paired._ssam(self.path, summary, (300, y), (1000, 1000))
             self.assertEqual((counts["j67_rear_end_30m"], counts["j67_rear_end_50m"]), expected)
+            self.assertEqual(ids["indices30"], [3] if y == 470 else [])
+            self.assertEqual(counts["j67_rear_end_30m_hard_braking"], expected[0])
+            self.assertEqual(counts["j67_rear_end_30m_short_ttc"], expected[0])
+
+    def test_collision_front_positions_have_independent_diagnostic_radii(self):
+        for y, expected in ((370, (1, 0)), (460, (0, 1)), (460.0001, (0, 0))):
+            (self.path / "collisions.xml").write_text(
+                f'<collisions><collision colliderFront="300,{y},0"/></collisions>')
+            report, _ = self.read()
+            first = report["rows"][1]
+            self.assertEqual((first["j67_collisions_30m"], first["j299_collisions"]), expected)
+            self.assertEqual(first["j67_collisions"], 1)
+            self.assertEqual(first["j299_crossing"], 1)
+            self.assertEqual(first["j67_rear_end_30m"], 0)
+
+    def test_core_rate_uses_total_entries_and_counts(self):
+        for path in self.root.rglob("network.net.xml"):
+            path.write_text(path.read_text().replace('y="400"', 'y="470"'))
+            os.utime(path.parent / "stops.csv", None)
+        report, _ = self.read()
+        self.assertEqual(report["indices30"]["va"]["arebic"], [3])
+        total = report["rows"][-1]
+        self.assertEqual(total["j67_rear_end_30m"], 2)
+        self.assertAlmostEqual(total["j67_rear_end_30m_per_1000_entries"], 2000 / 3)
 
     def test_stop_cache_explicit_and_fresh(self):
         os.utime(self.path / "stops.csv", (0, 0))

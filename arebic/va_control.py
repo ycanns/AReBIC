@@ -41,6 +41,7 @@ class RegionalController:
         self.stages = {}
         self.caps = {}
         self.lane_modes = {}
+        self.lane_holds = set()  # local lane restrictions are never grants
         if set(traci.trafficlight.getIDList()) != self.nodes.keys():
             raise RuntimeError("SUMO and the reservation map disagree on VA signal IDs")
         for j, state in self.signals.items():
@@ -181,10 +182,11 @@ class RegionalController:
         # the very step the car crosses the stop line. Keep its assigned
         # lane from admission through rear clearance. Mode 512 retains
         # collision avoidance and safety-gap checks. Restore on release.
-        for vid in sorted(granted - self.lane_modes.keys()):
+        held = granted | self.lane_holds
+        for vid in sorted(held - self.lane_modes.keys()):
             self.lane_modes[vid] = traci.vehicle.getLaneChangeMode(vid)
             traci.vehicle.setLaneChangeMode(vid, 512)
-        for vid in self.lane_modes.keys() - granted:
+        for vid in self.lane_modes.keys() - held:
             original = self.lane_modes.pop(vid)
             if vid in vehicles:
                 traci.vehicle.setLaneChangeMode(vid, original)

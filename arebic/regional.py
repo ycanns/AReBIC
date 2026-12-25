@@ -106,12 +106,49 @@ def _separate_lanes(net):
                 ET.SubElement(program, "phase", duration=duration, state=state)
 
 
+def _clearance_299(net):
+    """Keep the rear of a through vehicle in its lane until clear of 15201.
+
+    Move only the boundary between the two SUMO lane segments. Their
+    combined centreline and travel distance as well as the junction's
+    physical conflict polygon stay unchanged.
+    """
+    clearance = 4.76 + 2.50  # VA passenger car length plus SUMO minGap
+    for index in ("0", "1"):
+        via = net.find(f"edge[@id=':299_0']/lane[@index='{index}']")
+        exit_lane = net.find(f"edge[@id='v342']/lane[@index='{index}']")
+        if via is None or exit_lane is None:
+            raise ValueError("Missing VA 15202 through lane")
+        shape = exit_lane.get("shape").split()
+        if len(shape) != 2 or via.get("shape").split()[-1] != shape[0]:
+            raise ValueError("Unexpected VA 15202 exit geometry")
+        start, end = [tuple(map(float, point.split(","))) for point in shape]
+        fraction = clearance / math.dist(start, end)
+        cut = ",".join(f"{x + fraction * (y - x):.6f}" for x, y in zip(start, end))
+        via.set("shape", via.get("shape") + " " + cut)
+        exit_lane.set("shape", cut + " " + shape[1])
+        via.set("length", f"{float(via.get('length')) + clearance:.2f}")
+        exit_lane.set("length", f"{float(exit_lane.get('length')) - clearance:.2f}")
+
+
 def _network(directory, graph, selected, netconvert):
     nodes, edges, connections = map(ET.Element, ("nodes", "edges", "connections"))
     incoming, outgoing = Counter(), Counter()
+    crossing = graph["conflict_areas"]["15201/15202"]
+    # STATE 1 is interpreted here as 15201 yielding to 15202. Do not
+    # silently apply that interpretation if the source rule changes.
+    if crossing["state"] != 1 or crossing["stopline"] != 0:
+        raise ValueError("Unexpected priority or stop line for VA 15201/15202")
     for name, (a, b, n, interior) in graph["edges"].items():
         if name not in selected:
             continue
+        # INP conflict area 15201 × 15202 was split between nodes only
+        # 0.51 m apart. Unify the SUMO endpoints without altering route
+        # costs, OD selection, junction IDs elsewhere, or adding turns.
+        if name == "v511" and b == 300:
+            b = 299
+        if name == "v341" and a == 300:
+            a = 299
         incoming[b] += 1
         outgoing[a] += 1
         attrs = {"from": str(a), "to": str(b)}
@@ -140,6 +177,18 @@ def _network(directory, graph, selected, netconvert):
             # holds a car plus its minGap (7.26 m). Yield before entry.
             if (a, b, x, y) in {("v546", "v411", 0, 0), ("v546", "v412", 1, 0)}:
                 turn.set("contPos", "0")
+            if (a, b) in {("v340", "v342"), ("v511", "v341")}:
+                visibility = crossing["visibility_m"][0 if a == "v511" else 1]
+                turn.set("visibility", f"{visibility:g}")
+                turn.set("keepClear", "true" if crossing["avoid_blocking"] else "false")
+                if a == "v340":
+                    turn.set("changeLeft" if x == 0 else "changeRight", "emergency")
+                if a == "v511":
+                    # Reduced-speed area 4984 on 15201, nominal 25 km/h.
+                    # Yield before the whole crossing. The default internal
+                    # waiting pocket is only 1.69 m long.
+                    turn.set("speed", str(crossing["speed_area_4984"]["kmh"] / 3.6))
+                    turn.set("contPos", "0")
     for tag, element in (("nod", nodes), ("edg", edges), ("con", connections)):
         _write(element, directory / f"network.{tag}.xml")
     log = directory / "netconvert.log"
@@ -153,6 +202,7 @@ def _network(directory, graph, selected, netconvert):
         raise RuntimeError(f"VA network conversion failed. Inspect {log}")
     net = directory / "network.net.xml"
     root = ET.parse(net)
+    _clearance_299(root)
     _separate_lanes(root)
     ET.indent(root)
     root.write(net, encoding="utf-8", xml_declaration=True)

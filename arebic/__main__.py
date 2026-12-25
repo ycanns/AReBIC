@@ -31,6 +31,9 @@ def _parser():
                         help="default arebic, or fixed for regions and signal timing options")
     parser.add_argument("--improved", action="store_true",
                         help="use cooperative regional AReBIC with rolling platoon reservations (CPU)")
+    parser.add_argument("--guard67", choices=("off", "lanes", "warning"), default="",
+                        help="67 safety study under --improved: off, lanes only, or lanes and "
+                             "assumed response to roadside headway alerts (default)")
     parser.add_argument("--step", type=float, choices=(0.1, 0.2, 0.5, 1.0), default=0.5)
     parser.add_argument("--threads", type=int, default=1, help="experimental SUMO threads per run")
     action = parser.add_mutually_exclusive_group()
@@ -106,6 +109,7 @@ def _execute(args):
     mode = args.mode or ("fixed" if fixed and not args.compare and not args.improved else "arebic")
     experiment = Experiment(duration=args.duration, seed=args.seed, scale=args.scale,
                             penetration=args.penetration, mode=mode, step=args.step, improved=args.improved,
+                            guard67=args.guard67,
                             threads=args.threads, backend=args.backend, network=args.network,
                             greens=greens, min_greens=minimum, ssam=args.ssam or args.ssam_only,
                             ssam_only=args.ssam_only, safety=args.safety or args.ssam or

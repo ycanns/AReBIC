@@ -3936,5 +3936,8 @@
     ["v582", "v183", 91],
     ["v582", "v612", 28],
     ["v582", "v604", 8]
-  ]
+  ],
+  "conflict_areas": {
+    "15201/15202": {"visibility_m": [100.0, 100.0], "state": 1, "stopline": 0.0, "check_routes": 0.0, "avoid_blocking": 1.0, "gap_front_s": 0.5, "gap_back_s": 0.5, "s_distance": 1.5, "speed_area_4984": {"at_m": 5.425, "length_m": 2.0, "kmh": 25.0}}
+  }
 }

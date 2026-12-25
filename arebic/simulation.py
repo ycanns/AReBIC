@@ -50,6 +50,7 @@ class Experiment:
     selected_plan: bool = False
     ssam_only: bool = False
     improved: bool = False
+    guard67: str = ""  # improved default = warning, otherwise disabled
 
     @property
     def policy(self):
@@ -58,6 +59,8 @@ class Experiment:
         return "optimized" if self.selected_plan or self.regional_plan != "fixed" else self.mode
 
     def validate(self) -> None:
+        if self.guard67 and (not self.improved or self.guard67 not in ("off", "lanes", "warning")):
+            raise ValueError("67 safety options require improved regional AReBIC")
         if self.improved and (self.mode != "arebic" or self.network == "single" or self.backend != "cpu"):
             raise ValueError("Improved AReBIC requires regional arebic mode and the CPU scheduler")
         if self.ssam_only and (not self.ssam or self.safety or self.network == "single"):
@@ -283,7 +286,7 @@ def run(experiment: Experiment, directory: Path, *, gui=False, replay=False) -> 
     if regional and experiment.mode == "arebic":
         fields.append(tc.VAR_ROUTE_INDEX)
     static_routes = {}
-    if experiment.improved:
+    if regional and experiment.mode == "arebic":
         # VA routes do not change. Reuse the generated demand rather than
         # copying entire routes across the TraCI boundary every half second.
         demand = ET.parse(directory / "demand.rou.xml")
@@ -319,7 +322,8 @@ def run(experiment: Experiment, directory: Path, *, gui=False, replay=False) -> 
             if experiment.mode == "arebic":
                 if experiment.improved:
                     from .cooperative import CooperativeController
-                    control = CooperativeController(directory / "network.net.xml", events, experiment.step)
+                    control = CooperativeController(directory / "network.net.xml", events, experiment.step,
+                                                    experiment.guard67 or "warning")
                 elif regional:
                     from .va_control import RegionalController
                     control = RegionalController(directory / "network.net.xml", events, gpu or schedule)

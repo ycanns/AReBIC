@@ -1,8 +1,8 @@
-"""Run the paired VA controller study and optionally publish both improved replays."""
+"""Run the paired VA controller study and publish each baseline with its own improved replay."""
 
 import argparse
 from concurrent.futures import ProcessPoolExecutor
-import csv
+from hashlib import sha256
 import json
 from multiprocessing import get_context
 from pathlib import Path
@@ -39,53 +39,52 @@ def simulate(before, after, workers, *, run_baseline=False):
         list(pool.map(_run, jobs))
 
 
-def _check_baseline(network, docs, report, index, directory):
-    """The viewer's three existing policies and the new pair must share a baseline."""
-    if hourly.geometry(directory) != index["maps"][network]:
-        raise ValueError(f"Mismatched replay geometry for {network}")
-    with (docs / f"{network}-trials.csv").open(newline="", encoding="utf8") as f:
-        old = {int(r["seed"]): r for r in csv.DictReader(f) if r["policy"] == "arebic"}
-    first = index["records"][network + "_arebic"]["summary"]
-    for row in report["rows"]:
-        if row["network"] != network or row["policy"] != "arebic" or row["seed"] == "pooled":
-            continue
-        seed = row["seed"]
-        for key in ("demand_sha256", "arrived", "total_delay_s", "vehicle_km",
-                    "collisions", "teleports", "ssam_conflicts"):
-            if old[seed][key] != str(row[key]) or (seed == 1 and row[key] != first[key]):
-                raise ValueError(f"Rebuild the baseline site before publishing {network}/{seed}/{key}")
+def _replay(root, network, policy, report, visits, tracks, events):
+    """Bind a controller to its own seed-1 map, observations and audited event list."""
+    rows = {r["seed"]: r for r in report["rows"] if r["network"] == network and r["policy"] == policy}
+    pooled = rows["pooled"].copy()
+    summaries = []
+    for seed in paired.SEEDS:
+        directory = root / network / f"seed-{seed}" / policy
+        summary = json.loads((directory / "summary.json").read_text())
+        digest = sha256((directory / "network.net.xml").read_bytes()).hexdigest()
+        if (digest != pooled["network_sha256"] or digest != rows[seed]["network_sha256"] or
+                any(rows[seed][k] != summary[k] for k in
+                    ("network", "seed", "policy", "demand_sha256", *paired.METRICS))):
+            raise ValueError(f"Replay does not match the paired study in {directory}")
+        summaries.append(summary)
+        events.extend(dict(e, network=network, seed=seed, policy=policy)
+                      for e in hourly.incidents(directory))
+    for key in ("ssam_min_ttc_s", "ssam_min_pet_s"):
+        pooled[key] = min((s[key] for s in summaries if s.get(key) is not None), default=None)
+    observed = {r["junction"]: {k: r[k] for k in stops.FIELDS}
+                for r in visits if r["network"] == network and r["policy"] == policy and r["seed"] == 1}
+    first = root / network / "seed-1" / policy
+    return dict(hourly.record(first, hourly.pack(first, tracks)), pooled=pooled, stops=observed)
 
 
-def publish(after, report, visits, docs=Path("docs")):
-    """Stage the pair in isolation, preserving all original replay minutes."""
+def publish(before, after, report, visits, docs=Path("docs")):
+    """Keep the three archived trials and the restored two-controller study separate."""
     index = hourly.manifest(docs, "hour.js", "AREBIC_HOUR")
     base = hourly.track_names(index)
-    records, events = {}, []
+    maps, records, events = {}, {}, []
     with TemporaryDirectory(dir=after) as tmp:
         stage = Path(tmp)
         paired.publish(report, visits, stage)
         for network in paired.NETWORKS:
-            paths = [after / network / f"seed-{seed}" / "improved" for seed in paired.SEEDS]
-            first = paths[0]
-            _check_baseline(network, docs, report, index, first)
-            pooled = next(r.copy() for r in report["rows"] if r["network"] == network and
-                          r["policy"] == "improved" and r["seed"] == "pooled")
-            summaries = [json.loads((d / "summary.json").read_text()) for d in paths]
-            for key in ("ssam_min_ttc_s", "ssam_min_pet_s"):
-                pooled[key] = min((s[key] for s in summaries if s.get(key) is not None), default=None)
-            for d, s in zip(paths, summaries):
-                events.extend(dict(e, network=network, seed=s["seed"], policy="improved")
-                              for e in hourly.incidents(d))
-            observed = {r["junction"]: {k: r[k] for k in stops.FIELDS}
-                        for r in visits if r["network"] == network and r["policy"] == "improved"
-                        and r["seed"] == 1}
-            packed = hourly.pack(first, stage / "tracks")
-            records[network + "_improved"] = dict(hourly.record(first, packed),
-                                                  pooled=pooled, stops=observed)
+            maps[network] = hourly.geometry(before / network / "seed-1" / "arebic")
+            if not any(j["id"] == "299" for j in maps[network]["priority"]):
+                raise ValueError(f"Expected the restored 299/300 conflict area in {network}")
+            for root, policy in zip((before, after), paired.POLICIES):
+                records[network + "_" + policy] = _replay(
+                    root, network, policy, report, visits, stage / "tracks", events)
+        fields = ("network", "seed", "policy", "time", "type", "lane", "first", "second",
+                  "first_m_s", "second_m_s", "x", "y")
+        hourly._table(stage / "paired-collisions.csv", fields, events)
+        # Preserve the original improved-only download address.
         hourly._table(stage / "improved-collisions.csv",
-                      ("network", "seed", "policy", "time", "type", "lane", "first", "second",
-                       "first_m_s", "second_m_s", "x", "y"), events)
-        data = dict(records=records)
+                      fields, (e for e in events if e["policy"] == "improved"))
+        data = dict(maps=maps, records=records)
         (stage / "improved.js").write_text("window.AREBIC_IMPROVED=" + hourly._json(data) + ";\n",
                                            encoding="utf8")
         keep = base | hourly.track_names(data)
@@ -109,7 +108,7 @@ def main():
     action.add_argument("--run-baseline", action="store_true", help="also simulate a fresh baseline")
     action.add_argument("--analyze-only", action="store_true", help="use both sets of existing runs")
     parser.add_argument("--cached-stops", action="store_true", help="use previously audited stops.csv files")
-    parser.add_argument("--publish", action="store_true", help="update docs for the matching baseline")
+    parser.add_argument("--publish", action="store_true", help="publish both controllers on the restored network")
     args = parser.parse_args()
     if args.workers < 1 or (args.cached_stops and not args.analyze_only):
         parser.error("Use positive workers and --cached-stops only with --analyze-only")
@@ -118,7 +117,7 @@ def main():
     report, visits = paired.analyze(args.before, args.after, cached_stops=args.cached_stops)
     paired.publish(report, visits, args.after, write_json=True)
     if args.publish:
-        publish(args.after, report, visits)
+        publish(args.before, args.after, report, visits)
     print(json.dumps([r for r in report["rows"] if r["seed"] == "pooled"], indent=2))
 
 

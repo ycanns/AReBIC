@@ -1,5 +1,6 @@
-"""Regressions for the three unsignalized VA crash sites in the one-hour runs."""
+"""Regressions for unsignalized VA collisions and conflict areas."""
 
+import json
 import math
 from pathlib import Path
 import subprocess
@@ -7,6 +8,7 @@ from tempfile import TemporaryDirectory
 import unittest
 import xml.etree.ElementTree as ET
 
+from arebic.import_va import DATA
 from arebic.regional import build_region
 from arebic.simulation import Experiment, binary
 
@@ -21,13 +23,14 @@ class VAJunctionTests(unittest.TestCase):
         build_region(cls.directory, exp, binary("netconvert"))
         cls.net = ET.parse(cls.directory / "network.net.xml")
 
-    def check_junction(self, node, expected):
-        junction = self.net.find(f"junction[@id='{node}']")
+    def check_junction(self, node, expected, net=None):
+        net = self.net if net is None else net
+        junction = net.find(f"junction[@id='{node}']")
         self.assertEqual(junction.get("type"), "priority")
         # Requests are indexed by the junction's internal lanes. Their bits
-        # count from right to left. These three sites have no waiting pockets.
+        # count from right to left. These sites have no waiting pockets.
         lanes = junction.get("intLanes").split()
-        connections = {c.get("via"): c for c in self.net.findall("connection")
+        connections = {c.get("via"): c for c in net.findall("connection")
                        if c.get("via", "").startswith(f":{node}_")}
         self.assertCountEqual(connections, lanes)
         self.assertEqual(len(junction.findall("request")), len(lanes))
@@ -81,6 +84,89 @@ class VAJunctionTests(unittest.TestCase):
         ])
         for link in self.net.findall("connection[@from='v546']"):
             self.assertEqual(float(link.get("contPos")), 0)
+
+    def test_299_source_and_both_networks(self):
+        graph = json.loads(DATA.read_text(encoding="utf8"))
+        self.assertEqual(graph["conflict_areas"]["15201/15202"], {
+            "visibility_m": [100, 100], "state": 1, "stopline": 0, "check_routes": 0,
+            "avoid_blocking": 1, "gap_front_s": .5, "gap_back_s": .5, "s_distance": 1.5,
+            "speed_area_4984": {"at_m": 5.425, "length_m": 2, "kmh": 25}})
+        # Keep distinct source nodes for route costs but a shared SUMO
+        # junction for the actual crossed movements.
+        self.assertEqual(graph["edges"]["v511"][1], 300)
+        self.assertEqual(graph["edges"]["v340"][1], 299)
+        district = self.directory / "district"
+        build_region(district, Experiment(network="district", mode="fixed", duration=45),
+                     binary("netconvert"))
+        for directory in (self.directory, district):
+            with self.subTest(network=directory.name):
+                net = ET.parse(directory / "network.net.xml")
+                self.assertIsNone(net.find("junction[@id='300']"))
+                self.check_junction(299, [
+                    ("v340", 0, "v342", 0, "M", "100", "000"),
+                    ("v340", 1, "v342", 1, "M", "100", "000"),
+                    ("v511", 0, "v341", 0, "m", "011", "011"),
+                ], net)
+                for turn in net.findall("connection"):
+                    if turn.get("from") in ("v340", "v511"):
+                        self.assertEqual(float(turn.get("visibility")), 100)
+                minor = net.find("connection[@from='v511']")
+                self.assertEqual(float(minor.get("contPos")), 0)
+                self.assertAlmostEqual(float(minor.get("speed")), 25 / 3.6, places=2)
+                self.check_299_clearance(net)
+
+    def check_299_clearance(self, net):
+        # Do not shift the crossing or change the downstream turn options
+        # when keeping the car's rear in its lane through the conflict area.
+        for index, key in ((0, "changeLeft"), (1, "changeRight")):
+            move = net.find(f"connection[@from='v340'][@fromLane='{index}']")
+            self.assertEqual(move.get(key), "emergency")
+            via = net.find(f"edge/lane[@id='{move.get('via')}']")
+            self.assertEqual(via.get(key), "emergency")
+            approach = net.find(f"edge/lane[@id='v340_{index}']")
+            downstream = net.find(f"edge/lane[@id='v342_{index}']")
+            for lane in (approach, downstream):
+                self.assertFalse({"changeLeft", "changeRight"} & lane.attrib.keys())
+            self.assertAlmostEqual(float(via.get("length")), 12.27 + 4.76 + 2.50)
+            self.assertAlmostEqual(float(via.get("length")) + float(downstream.get("length")),
+                                   12.27 + 126.20)
+            self.assertEqual(via.get("shape").split()[-1], downstream.get("shape").split()[0])
+            points = via.get("shape").split()[-2:] + downstream.get("shape").split()[1:]
+            start, cut, end = [tuple(map(float, p.split(","))) for p in points]
+            self.assertAlmostEqual(math.dist(start, cut), 4.76 + 2.50, places=5)
+            self.assertAlmostEqual(math.dist(start, end),
+                                   math.dist(start, cut) + math.dist(cut, end), places=5)
+            self.assertEqual(net.find(f"connection[@from='v342'][@fromLane='{index}']").get("to"),
+                             "v343")
+
+    def test_299_minor_yields_until_both_lanes_clear(self):
+        routes = ET.Element("routes")
+        ET.SubElement(routes, "vType", id="car", length="4.76", width="1.5",
+                      maxSpeed="15.278", vClass="passenger", speedDev="0", sigma="0")
+        for name, edges, lane, position, speed in [
+            ("turn", "v511 v341", "0", "100", "6"),
+            ("right", "v340 v342", "0", "5", "13"),
+            ("left", "v340 v342", "1", "5", "13"),
+        ]:
+            car = ET.SubElement(routes, "vehicle", id=name, type="car", depart="5",
+                                departLane=lane, departSpeed=speed, departPos=position)
+            ET.SubElement(car, "route", edges=edges)
+        ET.ElementTree(routes).write(self.directory / "crossing.rou.xml")
+        subprocess.run([binary("sumo"), "-c", "scenario.sumocfg", "-r", "crossing.rou.xml",
+                        "--tripinfo-output", "crossing.xml", "--statistics-output", "safety.xml",
+                        "--fcd-output", "crossing.fcd.xml", "--no-step-log"],
+                       cwd=self.directory, check=True)
+        stats = ET.parse(self.directory / "safety.xml")
+        self.assertEqual(stats.find("safety").get("collisions"), "0")
+        self.assertEqual(stats.find("teleports").get("total"), "0")
+        trips = ET.parse(self.directory / "crossing.xml").findall("tripinfo")
+        self.assertCountEqual([t.get("id") for t in trips], ["turn", "right", "left"])
+        tracks = ET.parse(self.directory / "crossing.fcd.xml")
+        entry = next(step for step in tracks.findall("timestep") if
+                     step.find("vehicle[@id='turn'][@lane=':299_2_0']") is not None)
+        through = {v.get("id") for v in entry.findall("vehicle")
+                   if v.get("lane").startswith("v342_") and float(v.get("pos")) >= 4.76}
+        self.assertEqual(through, {"right", "left"})
 
     def test_parallel_arrivals_clear_32_and_335_without_collisions(self):
         # This deterministic pair at each node collided at 9 s (32) and

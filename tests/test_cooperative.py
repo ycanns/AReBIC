@@ -5,7 +5,7 @@ from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import traci.constants as tc
 
@@ -88,6 +88,7 @@ class WindowTests(unittest.TestCase):
 
     def test_blocked_vehicle_still_contributes_to_congestion_message(self):
         control = CooperativeController.__new__(CooperativeController)
+        control.guard = Mock(lanes=set())
         control.monitored = {"in_0": ("B", 1, 25.)}
         control.links = {("A", 0): ("B", 1, 25.)}
         control.gates = {"A": self.gate, "B": WindowGate(self.node, .5)}

@@ -4,30 +4,24 @@
 // Each file contains one independent minute and works from file:// as well.
 (() => {
   const index = window.AREBIC_HOUR;
-  if (!index) return;
+  if (!index && !window.AREBIC_IMPROVED?.maps) return;
   const demos = window.AREBIC_DEMOS;
-  window.AREBIC_JUNCTIONS = {};
-  window.AREBIC_MARKINGS = {};
-  for (const [network, map] of Object.entries(index.maps)) {
-    window.AREBIC_JUNCTIONS[network] = map.junctions;
-    window.AREBIC_MARKINGS[network] = map.markings;
-  }
   const published = new Set();
-  // The optional upgrade shares the corresponding base network geometry.
-  // Keep the three original records available when it is absent.
-  const records = {...index.records};
-  for (const network of ["va", "district"]) {
-    const key = network + "_improved";
-    const row = window.AREBIC_IMPROVED?.records?.[key];
-    if (index.maps[network] && row?.summary?.network === network && row.summary.policy === "improved") {
-      records[key] = row;
+  // A network name alone cannot identify the road layout. Attach the map
+  // from the same experiment as the trajectory and keep the old three-way
+  // baseline under a separate URL when both studies are available.
+  function register(study, manifest) {
+    for (const [key, row] of Object.entries(manifest.records)) {
+      const network = row.summary.network;
+      const map = manifest.maps[network];
+      const name = demos[key] ? network + "_archive" : key;
+      const {center, lanes, junctions} = map;
+      demos[name] = {...row.summary, ...row, center, lanes, junctions, map, study};
+      published.add(demos[name]);
     }
   }
-  for (const [key, row] of Object.entries(records)) {
-    const {center, lanes, junctions} = index.maps[row.summary.network];
-    demos[key] = {...row.summary, ...row, center, lanes, junctions};
-    published.add(demos[key]);
-  }
+  if (window.AREBIC_IMPROVED?.maps) register("pair", window.AREBIC_IMPROVED);
+  if (index) register("archive", index);
 
   // Decode each minute to compact typed arrays. Materialize ordinary JS
   // vehicle arrays only for the few frames currently being displayed.

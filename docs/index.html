@@ -4,15 +4,15 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>SUMO + AReBIC</title>
-  <link rel="stylesheet" href="style.css?v=30b0244f7dd5">
+  <link rel="stylesheet" href="style.css?v=725b6f7f8586">
   <script defer src="demo.js?v=36dc2ae6a4da"></script>
   <script defer src="hour.js?v=100e5b982e34"></script>
-  <script defer src="improved.js?v=da0322f8adfd"></script>
-  <script defer src="paired.js?v=2cee3f8bae74"></script>
-  <script defer src="stream.js?v=af062c395b48"></script>
+  <script defer src="improved.js?v=dbbb5b6526f3"></script>
+  <script defer src="paired.js?v=739179b870c7"></script>
+  <script defer src="stream.js?v=481f1eb97bc2"></script>
   <script defer src="comparison.js?v=f8cdfc81ab63"></script>
   <script defer src="prior.js?v=90b724af5ddf"></script>
-  <script defer src="viewer.js?v=3a34c67f3a2a"></script>
+  <script defer src="viewer.js?v=84556c98428e"></script>
 </head>
 <body>
   <header>
@@ -166,15 +166,19 @@
               <span id="withoutStop"></span>
             </div>
             <p id="entryStatus"></p>
-            <div id="siteTools" hidden>
-              <button id="switchController" type="button"></button>
-              <select id="rearAt67" aria-label="67번 반경 100 m 추돌형 상충 선택"></select>
-            </div>
             <details>
               <summary>정지 판정 기준과 집계 범위</summary>
               <p>차량이 진입 차로 끝에서 30.48 m 이내에 처음 관측된 시점부터 진입 직전까지 속도가 한 번이라도 0.1 m/s 이하이면 정지로 봅니다.</p>
               <p>정지율은 정지선 통과 건수 중 정지 후 진입한 비율입니다. 종료 시 미진입 차량과 관측이 중단된 건은 분모에서 제외합니다. 한 차량이 여러 교차로에 진입하면 각각 한 건으로 셉니다.</p>
             </details>
+          </div>
+          <div id="siteTools" hidden>
+            <button id="switchController" type="button"></button>
+            <select id="siteRadius" aria-label="67번 추돌형 상충 집계 반경">
+              <option value="30">반경 30 m</option>
+              <option value="100">반경 100 m</option>
+            </select>
+            <select id="siteEvent" aria-label="교차로 상충 선택"></select>
           </div>
         </section>
       </section>
@@ -229,11 +233,14 @@
             <button id="allSeeds" aria-pressed="false">시드 1~3 · 합산</button>
           </div>
         </div>
-        <p id="poolNote" hidden>표는 각 방식을 세 번 실행한 합산 결과입니다. 지체는 총 요청 수로, 상충은 총주행 거리로 나누며 지도와 차량 상태는 시드 1을 유지합니다.</p>
+        <p id="poolNote" hidden>표는 각 방식을 세 번 실행한 합산 결과입니다. 지체는 총 요청 수로, 도로망 상충률은 총주행 거리로, 67번 상충률은 진입 횟수로 계산합니다. 지도와 차량 상태는 시드 1을 유지합니다.</p>
         <section id="pairReview" aria-labelledby="pairTitle" hidden>
           <div class="policyHeading">
             <h2 id="pairTitle">기존 AReBIC과 개선 AReBIC 비교</h2>
-            <button id="zoom67" type="button">67번 교차로 확대</button>
+            <div class="siteLinks">
+              <button id="zoom67" type="button">67번 교차로 확대</button>
+              <button id="zoom299" type="button">299·300번 상충 구역 확대</button>
+            </div>
           </div>
           <div class="policyTables">
             <div>
@@ -242,7 +249,8 @@
                 <thead></thead>
                 <tbody></tbody>
               </table>
-              <p>정지율은 67번 진입 건수 중 직전 30.48 m 안에서 멈춘 비율입니다. 추돌형 상충은 최소 PET 위치를 기준으로 집계합니다. 기본 반경은 100 m이며 50 m와 30 m는 그 안의 누적 건수입니다. 인접 도로와 반복 상충도 포함해 건수가 진입 횟수보다 많을 수 있습니다.</p>
+              <p id="laneNote" hidden></p>
+              <p>정지율은 67번 진입 건수 중 직전 30.48 m 안에서 멈춘 비율입니다. 추돌형 상충은 최소 PET 위치를 기준으로 각 반경 안의 사건을 모두 셉니다. 100 m에는 30 m와 50 m의 사건, 인접 도로의 상충과 같은 차량 쌍의 반복 상충도 포함됩니다.</p>
               <p>급감속 기준은 SSAM의 MaxD &lt; −4 m/s²입니다. 한 상충이 급감속과 TTC 0.5초 미만에 모두 해당할 수 있습니다.</p>
             </div>
             <div>
@@ -251,12 +259,28 @@
                 <thead></thead>
                 <tbody></tbody>
               </table>
-              <p>두 표에서 정지율 차이(%p)와 추돌형 상충률 증감(%)은 기존 AReBIC이 기준입니다. 67번의 상충률은 진입 1,000회당, 도로망 상충률은 주행 거리 1,000대·km당 건수입니다.</p>
-              <p>299·300번에서 원본의 상충 구역이 별도 노드로 나뉘어 양보 규칙이 빠졌습니다. 해당 구간의 교차형 상충도 집계에 포함했습니다.</p>
+              <p>두 표에서 정지율 차이(%p)와 상충 건수·상충률의 증감(%)은 기존 AReBIC이 기준입니다. 67번 상충률은 진입 1,000회당, 도로망 상충률은 주행 거리 1,000대·km당 건수입니다. 기준값이 0이면 증감률을 –로 표시합니다.</p>
+              <p>두 방식 모두 원본 상충 구역을 299번에 통합한 도로망을 사용합니다. 299·300번의 집계 범위는 299번 기준 반경 30 m입니다. 충돌 위치는 SUMO가 collider로 기록한 차량의 앞쪽 끝을 기준으로 정합니다.</p>
             </div>
           </div>
+          <details>
+            <summary>67번 차로 유지와 안전거리 안내의 효과 구분하기</summary>
+            <p>기존 제어, 직전 개선형, 직전 개선형에 차로 유지만 추가한 경우, 안전거리 안내까지 추가한 경우를 같은 복원망에서 비교합니다. 각 파일의 variant 열은 순서대로 baseline, off, lanes, warning입니다.</p>
+            <div id="variantStudy" hidden>
+              <div class="variantWindow" tabindex="0" role="region" aria-label="67번 네 가지 조건의 교통 효율과 안전성 비교">
+                <table>
+                  <caption id="variantCaption"></caption>
+                  <thead><tr><th scope="col">제어 방식</th><th scope="col">진입<br>대</th><th scope="col">정지율<br>%</th><th scope="col">차로변경<br>회</th><th scope="col">추돌형<br>건</th><th scope="col">추돌형<br>건/1,000회 진입</th><th scope="col">망 지체<br>초/요청</th><th scope="col">망 충돌<br>건</th></tr></thead>
+                  <tbody id="variantBody"></tbody>
+                </table>
+              </div>
+              <p>차로변경과 추돌형 상충은 67번 반경 30 m 기준입니다. 마지막 두 열은 도로망 전체입니다. 안전거리 안내를 추가한 경우에만 일반 차량과 CV 모두 선행 차량이 있을 때 희망 차두시간을 최대 1.8초까지 늘립니다.</p>
+              <p id="crossingExposure"></p>
+            </div>
+            <p>추돌형 사건 파일의 시각은 SUMO가 기록한 스텝 시작 시각입니다. 뷰어에서 같은 차량 위치는 0.5초 뒤인 스텝 종료 시각에 표시됩니다.</p>
+          </details>
         </section>
-        <p>방식을 선택하면 지도의 위치와 재생 시점을 유지한 채 주행 기록이 바뀝니다. 아래 교통 효율과 교통안전 표의 증감률은 고정 신호 기준입니다.</p>
+        <p>이 실험 안에서 제어 방식을 바꾸면 지도 위치와 재생 시각이 유지됩니다. 아래 표의 증감률은 <b id="referencePolicy"></b> 기준입니다.</p>
         <div class="policyTables">
           <div>
             <table id="efficiency">
@@ -362,8 +386,8 @@
     <section class="guide">
       <h2>주행 기록 읽기</h2>
       <p id="method"></p>
-      <p>목록에서 번호를 고르거나 지도에 표시된 교차로를 누르면 확대됩니다. 파란 원은 신호 교차로입니다. <span id="priorityGuide" hidden>보라색 마름모는 VA 전체망에서 연결부를 보정한 우선통행 교차로입니다. </span><b>차량 많은 곳</b>은 현재 시각에 반경 75 m 안에 차량이 가장 많은 신호 교차로를 찾아줍니다.</p>
-      <p id="stopGuide" hidden>지도 아래의 진입 전 정지율은 재생 중인 방식의 시드 1 전체 기록을 사용합니다. 신호 교차로를 선택하면 해당 지점의 진입 기록을, 전체 보기에서는 모든 신호 교차로의 합계를 표시합니다. 기존·개선 AReBIC으로 67번을 확대하면 추돌형 상충을 선택하고 같은 시각의 다른 제어 방식으로 전환할 수 있습니다.</p>
+      <p>목록에서 번호를 고르거나 지도에 표시된 교차로를 누르면 확대됩니다. 파란 원은 신호 교차로입니다. <span id="priorityGuide" hidden>보라색 마름모는 연결부를 보정한 우선통행 교차로입니다. </span><b>차량 많은 곳</b>은 현재 시각에 반경 75 m 안에 차량이 가장 많은 신호 교차로를 찾아줍니다.</p>
+      <p id="stopGuide" hidden>지도 아래의 진입 전 정지율은 재생 중인 방식의 시드 1 전체 기록을 사용합니다. 신호 교차로를 선택하면 해당 지점의 진입 기록을, 전체 보기에서는 모든 신호 교차로의 합계를 표시합니다. 복원망에서는 67번 추돌형 또는 299·300번 교차형 상충을 선택하고 같은 시각의 다른 제어 방식으로 전환할 수 있습니다. 점선 원은 반경 30 m입니다.</p>
       <p>휠, 두 손가락, +와 − 버튼으로 확대·축소하고 지도를 끌어 이동하세요. 차량에 마우스를 올리면 번호와 속도가 보입니다. 차량을 누르면 이동을 따라가고, ×나 Esc를 누르면 추적을 종료합니다. 전체 보기 버튼으로 도로망을 한눈에 볼 수 있습니다.</p>
       <p>쉼표(,)와 마침표(.) 키로 이전·다음 기록을 한 시점씩 볼 수 있습니다. VA 예제는 0.5초 간격입니다. 재생 중에는 두 기록 사이의 차량 위치를 보간합니다. 넓은 지역을 볼 때는 차량을 점으로 표시합니다. CV 비율은 차량을 커넥티드 차량으로 설정할 확률입니다.</p>
       <p>현재 차량 상태는 화면 밖 차량을 포함합니다. 전체 실행 결과에서 통행 시간과 대기 시간은 도착한 차량만으로 계산합니다.</p>
@@ -375,11 +399,11 @@
           고정 신호와 비교하려면 <code>--mode fixed</code>를 추가하고 출력 폴더를 <code>runs/fixed</code>로 바꾸세요.</p>
         <p>단일 교차로에서 신호 주기와 현시별 녹색 시간을 탐색하려면 다음 명령을 실행하고 <code>runs/search/winner/replay.json</code>을 여세요.</p>
         <pre><code>python -m arebic --optimize --cycles 68,78,88 --workers 4 --safety --replay --output runs/search</code></pre>
-        <p>VA 전체망과 부분망에서 원래 수요의 100%로 한 시간씩 비교하려면 설치 안내에 따라 SSAM 콘솔과 libsumo 1.29.0을 준비하세요. 다음 명령은 시드 1~3에서 고정 신호·최적화 신호·기존 AReBIC을 실행하고, 마지막 단계에서 개선 AReBIC을 같은 수요로 실행해 비교합니다.</p>
+        <p>VA 전체망과 부분망의 299·300번 상충 구역을 복원한 도로망에서 기존·개선 AReBIC을 비교하려면 SSAM 콘솔과 libsumo 1.29.0을 준비하세요. 원래 수요의 100%, CV 50%로 시드 1~3에서 한 시간씩 실행합니다. <code>runs/restored-after/paired.csv</code>에서 시드별 수치와 합산 결과를 볼 수 있습니다.</p>
+        <pre><code>LIBSUMO_AS_TRACI=quiet python -m arebic.upgrade --before runs/restored-before --after runs/restored-after --run-baseline --workers 3 --publish</code></pre>
+        <p>고정 신호·최적화 신호·AReBIC을 비교하려면 아래 명령으로 별도의 실험을 실행하세요.</p>
         <pre><code>LIBSUMO_AS_TRACI=quiet python -m arebic --network va --compare --replications 3 --ssam-only --workers 4 --duration 3600 --scale 1 --penetration 0.5 --output runs/hour/va
-LIBSUMO_AS_TRACI=quiet python -m arebic --network district --compare --replications 3 --ssam-only --workers 4 --duration 3600 --scale 1 --penetration 0.5 --output runs/hour/district
-python -m arebic.hourly --root runs/hour
-LIBSUMO_AS_TRACI=quiet python -m arebic.upgrade --before runs/hour --after runs/coop-site --workers 3 --publish</code></pre>
+LIBSUMO_AS_TRACI=quiet python -m arebic --network district --compare --replications 3 --ssam-only --workers 4 --duration 3600 --scale 1 --penetration 0.5 --output runs/hour/district</code></pre>
         <p>결과표는 <code>comparison.csv</code>와 <code>comparison.json</code>에 저장됩니다. 한 시간 분량의 차량 궤적은 용량이 큽니다. 로컬 파일 열기를 시험하려면 <code>--duration 120 --replay</code>로 짧게 실행한 뒤 상단의 <b>기록 열기</b>에서 <code>comparison.replay.json</code>을 선택하세요.</p>
         <p><code>fixed</code>, <code>optimized</code>, <code>arebic</code> 폴더의 <code>replay.json</code>을 따로 열 수도 있습니다. VA에서 개선 AReBIC만 실행하려면 <code>--mode arebic --improved</code>를 사용하세요. <b>기본 예제로 돌아가기</b>를 누르면 원래 예제를 다시 볼 수 있습니다.</p>
         <p>짧은 단일 비교에서는 <code>--replications 3</code>을 빼고 새 출력 폴더를 지정하세요. SSAM 콘솔이 없으면 짧은 비교에서 <code>--ssam-only</code>를 <code>--safety</code>로 바꿔 SUMO SSM만 실행할 수 있습니다.</p>

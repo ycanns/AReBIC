@@ -109,16 +109,32 @@ async function main() {
   if (!preview) assert.deepEqual([...networks].sort(), ["district", "va"]);
   for (const network of networks) {
     const group = records.filter(record => record.network === network);
-    const policies = ["arebic", "fixed", "optimized"];
-    if (!preview || window.AREBIC_IMPROVED) policies.push("improved");
-    assert.deepEqual(group.map(record => record.policy).sort(), policies.sort());
-    assert.equal(new Set(group.map(record => record.demand_sha256)).size, 1);
+    for (const [study, manifest, policies] of [
+      ["archive", window.AREBIC_HOUR, ["arebic", "fixed", "optimized"]],
+      ["pair", window.AREBIC_IMPROVED, ["arebic", "improved"]]
+    ]) {
+      if (preview && !manifest?.maps?.[network]) continue;
+      const rows = group.filter(record => record.study === study);
+      assert.deepEqual(rows.map(record => record.policy).sort(), policies);
+      assert.equal(new Set(rows.map(record => record.demand_sha256)).size, 1);
+      for (const record of rows) {
+        assert.strictEqual(record.map, manifest.maps[network]);
+        assert.strictEqual(record.lanes, manifest.maps[network].lanes);
+      }
+    }
+    if (!preview) {
+      assert.equal(group.length, 5);
+      assert.equal(window.AREBIC_DEMOS[network + "_arebic"].study, "pair");
+      assert.equal(window.AREBIC_DEMOS[network + "_archive"].study, "archive");
+    }
     for (const record of group) await checkRecord(record);
   }
   assert.equal(loaded.size, new Set(records.flatMap(record => record.chunks)).size);
   if (!preview) assert.equal(fs.readdirSync(path.join(root, "tracks")).filter(n => n.endsWith(".js")).length, loaded.size);
   await assert.rejects(ensure({...records[0]}, 0), /Unknown replay/);
-  console.log("Verified", loaded.size, "minute chunks");
+  const minutes = records.reduce((total, record) => total + record.chunks.length, 0);
+  if (!preview) assert.equal(minutes, 600);
+  console.log("Verified", minutes, "replay minutes in", loaded.size, "unique chunks");
 }
 
 main().catch(error => {

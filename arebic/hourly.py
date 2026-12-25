@@ -166,9 +166,16 @@ def geometry(directory):
     ids = {program.get("id") for program in net.findall("tlLogic")}
     nodes = [dict(id=node.get("id"), x=float(node.get("x")), y=float(node.get("y")))
              for node in net.findall("junction") if node.get("id") in ids]
+    priority_ids = {"32", "82", "335"}
+    # The archived three-way comparison used two independent priority nodes.
+    # Only mark 299 as restored when both original movements share one node.
+    merged = net.find("junction[@id='299']")
+    if (merged is not None and net.find("junction[@id='300']") is None and
+            {"v511_0", "v340_0", "v340_1"} <= set(merged.get("incLanes", "").split())):
+        priority_ids.add("299")
     priority = [dict(id=node.get("id"), x=float(node.get("x")), y=float(node.get("y")))
                 for node in net.findall("junction[@type='priority']")
-                if node.get("id") in {"32", "82", "335"}]
+                if node.get("id") in priority_ids]
     approaches = {(c.get("from"), c.get("fromLane")) for c in net.findall("connection[@tl]")}
     dividers, stops, lanes = [], [], []
     for edge in net.findall("edge"):

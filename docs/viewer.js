@@ -27,6 +27,7 @@ let junctions = [], signals = [], markers = [], selectedJunction = null;
 const priorityChanges = new Map([
   ["32", "우측 분기 연결부를 두 차로 폭인 7 m만큼 오른쪽으로 옮겨 도로망 변환 중 생긴 교차를 없앴습니다."],
   ["82", "두 분기 경로가 아직 갈라지지 않은 교차로 내부 직진 차로에서만 승용차의 오른쪽 차로 변경을 제한했습니다."],
+  ["299", "299번과 300번을 한 교차로로 연결했습니다. 원본의 상충 구역을 해석해 511→341 차량이 교차로에 진입하기 전에 340→342의 두 직진 차로에 양보하도록 설정했습니다. 직진 차량은 후미가 구역을 벗어날 때까지 차로를 유지합니다."],
   ["335", "교차로 내부의 대기 공간이 짧아 v546에서 회전하는 두 경로 모두 교차로 진입 전에 양보하도록 바꿨습니다."]
 ]);
 const pointers = new Map();
@@ -107,7 +108,10 @@ function prepareJunctions(nodes, priorityNodes) {
     if (!group.length) continue;
     const section = document.createElement("optgroup");
     section.label = label;
-    for (const node of group) section.append(new Option(node.id + "번 교차로", node.id));
+    for (const node of group) {
+      const title = node.id === "299" ? "299·300번 상충 구역" : node.id + "번 교차로";
+      section.append(new Option(title, node.id));
+    }
     menu.append(section);
   }
   el("junctionControls").hidden = !junctions.length;
@@ -122,12 +126,14 @@ function prepareJunctions(nodes, priorityNodes) {
 // on local files if the underlying geometry matches the shipped road network.
 function prepareMap() {
   const network = networkOf(data);
-  const reference = bundled.get(network);
-  const sameMap = demos === bundled || (reference && JSON.stringify(reference.lanes) === JSON.stringify(data.lanes));
-  const markings = sameMap && window.AREBIC_MARKINGS?.[network];
-  const nodes = data.junctions ?? (sameMap && window.AREBIC_JUNCTIONS?.[network]);
-  const priority = network === "va" && demos === bundled && window.AREBIC_HOUR?.maps?.va?.priority;
-  prepareJunctions(nodes, priority);
+  let map = demos === bundled ? data.map : null;
+  if (demos !== bundled && network !== "single") {
+    const lanes = JSON.stringify(data.lanes);
+    map = [window.AREBIC_IMPROVED, window.AREBIC_HOUR].map(index => index?.maps?.[network])
+      .find(candidate => candidate && JSON.stringify(candidate.lanes) === lanes);
+  }
+  const markings = map?.markings;
+  prepareJunctions(data.junctions ?? map?.junctions, demos === bundled && map?.priority);
   roadLines = {
     lanes: data.lanes.map(lineBounds),
     dividers: (markings?.dividers || []).map(lineBounds),
@@ -157,9 +163,13 @@ function showJunctionReport() {
   el("priorityNote").hidden = !node?.priority;
   el("entryStats").hidden = Boolean(node?.priority);
   if (node?.priority) {
-    el("junctionScope").textContent = node.id + "번 우선통행 교차로";
+    el("junctionScope").textContent = node.id === "299" ? "299·300번 상충 구역" : node.id + "번 우선통행 교차로";
     el("reportRun").textContent = "모든 방식 공통 · 신호 없이 우선통행";
     el("priorityNote").textContent = priorityChanges.get(node.id);
+    if (node.id === "299" && pairRecords.includes(data)) {
+      el("reportRun").textContent = modeTitle(data) + " · 시드 " + data.seed + " · 전체 1시간";
+      showSiteTools();
+    }
     panel.hidden = false;
     return;
   }
@@ -199,17 +209,25 @@ function showSiteTools() {
   el("siteTools").hidden = false;
   el("switchController").textContent = "같은 시각의 " + modeTitle(other) + " 보기";
   el("switchController").onclick = () => load(networkOf(other) + "_" + policyOf(other));
+  const crossing = selectedJunction.id === "299";
+  const radius = el("siteRadius");
+  radius.hidden = crossing;
+  const wide = !crossing && radius.value === "100";
+  const key = crossing ? "crossing299" : wide ? "indices" : "indices30";
+  const kind = crossing ? "crossing" : "rear end";
   // Use the exact SSAM selection. The replay rounds its coordinates to 1 cm.
-  const ids = window.AREBIC_PAIRED.indices?.[networkOf(data)]?.[policyOf(data)];
-  const menu = el("rearAt67");
-  menu.hidden = !Array.isArray(ids) || ids.some(i => conflicts[i]?.type !== "rear end");
+  const ids = window.AREBIC_PAIRED[key]?.[networkOf(data)]?.[policyOf(data)];
+  const menu = el("siteEvent");
+  menu.hidden = !Array.isArray(ids) || ids.some(i => conflicts[i]?.type !== kind);
   if (menu.hidden) return;
   menu.disabled = !ids.length;
+  menu.setAttribute("aria-label", crossing ? "299·300번 반경 30 m 교차형 상충 선택"
+    : "67번 반경 " + (wide ? 100 : 30) + " m 추돌형 상충 선택");
   const options = ids.map(i => {
     const e = conflicts[i];
     return new Option(e.time + "초 · TTC " + e.ttc + "초 · " + e.first + " ↔ " + e.second, i);
   });
-  const title = "반경 100 m 추돌형 상충 · " + ids.length.toLocaleString("ko-KR") + "건";
+  const title = (crossing ? "반경 30 m 교차형 상충" : "추돌형 상충") + " · " + ids.length.toLocaleString("ko-KR") + "건";
   menu.replaceChildren(new Option(title, "-1"), ...options);
   menu.onchange = () => chooseEvent(Number(menu.value), selectedJunction);
 }
@@ -277,7 +295,8 @@ function openInitialJunction() {
   initialJunction = null;
   if (requested === "busy") busyJunction();
   else {
-    const node = junctions.find(n => String(n.id) === requested);
+    const id = requested === "300" && pairRecords.includes(data) ? "299" : requested;
+    const node = junctions.find(n => String(n.id) === id);
     if (node) goToJunction(node);
   }
 }
@@ -369,6 +388,17 @@ function drawRoads(repaint = true) {
     c.stroke(close.stops);
   }
   c.restore();
+  if (pairRecords.includes(data) && ["67", "299"].includes(selectedJunction?.id)) {
+    const x = (selectedJunction.x - focus[0]) * scale, y = (focus[1] - selectedJunction.y) * scale;
+    c.save();
+    c.strokeStyle = "#ffcf89";
+    c.setLineDash([6, 5]);
+    c.lineWidth = 1.5;
+    c.beginPath();
+    c.arc(x, y, 30 * scale, 0, Math.PI * 2);
+    c.stroke();
+    c.restore();
+  }
   markers = [];
   if (scale < 0.75) {
     for (const node of junctions) {
@@ -674,7 +704,7 @@ function chooseEvent(index, site = null) {
     conflictOptions(page);
   }
   el("conflict").value = String(index);
-  if (!site) el("rearAt67").value = "-1";
+  if (!site) el("siteEvent").value = "-1";
   el("previousEvent").disabled = index <= 0;
   el("nextEvent").disabled = index >= conflicts.length - 1;
   el("eventPair").textContent = event
@@ -923,7 +953,7 @@ function choices(network) {
 function modeTitle(record) {
   if (policyOf(record) === "optimized") return "최적화 신호";
   if (policyOf(record) === "improved") return "개선 AReBIC";
-  if (record.mode === "arebic" && demos === bundled && bundled.has(networkOf(record) + "_improved")) {
+  if (demos === bundled && record.study === "pair" && record.mode === "arebic") {
     return "기존 AReBIC";
   }
   return record.mode === "arebic" ? "AReBIC" : "고정 신호";
@@ -931,7 +961,7 @@ function modeTitle(record) {
 
 function regionalControlText() {
   if (policyOf(data) === "improved") {
-    return "개선 AReBIC은 상충 구간의 점유 시간을 예약하고, 인접 교차로의 대기열을 고려해 진입 순서와 CV의 접근 속도를 조정합니다. 노란 테두리는 진입 허가를 받은 차량입니다.";
+    return "개선 AReBIC은 상충 구간의 점유 시간을 예약하고, 인접 교차로의 대기열을 고려해 진입 순서와 CV의 접근 속도를 조정합니다. 67번에서는 경로상 필요한 차로 변경을 허용하고 불필요한 변경을 제한합니다. 노란 테두리는 진입 허가를 받은 차량입니다.";
   }
   if (data.mode === "arebic") {
     return "신호 교차로마다 AReBIC이 차량별 이동 경로의 상충을 확인해 진입을 허가하고 CV에 목표 속도를 보냅니다. 노란 테두리는 진입 허가를 받은 차량입니다.";
@@ -991,9 +1021,11 @@ function showPolicies(local) {
   el("pairReview").hidden = true;
   for (const button of policyButtons) button.onclick = null;
   if (local || network === "single") return;
-  const samples = choices(network).filter(([name]) => name !== "local");
-  const hasImproved = demos === bundled && bundled.has(network + "_improved");
-  const buttons = hasImproved ? policyButtons : originalButtons;
+  const paired = demos === bundled && data.study === "pair";
+  const samples = choices(network).filter(([name, record]) =>
+    name !== "local" && (demos !== bundled || record.study === data.study));
+  const buttons = paired ? policyButtons.filter(b => ["arebic", "improved"].includes(b.dataset.policy))
+    : originalButtons;
   for (const button of policyButtons) button.hidden = !buttons.includes(button);
   const group = buttons.map(button =>
     samples.find(([, record]) => policyOf(record) === button.dataset.policy));
@@ -1002,6 +1034,9 @@ function showPolicies(local) {
   const base = records[0], source = base.summary;
   const matched = sameTrial(records);
   panel.hidden = false;
+  el("policyTitle").textContent = paired ? "상충 구역 복원 후 AReBIC 비교"
+    : demos === bundled ? archiveLabel(data) + " · 세 방식 비교" : "동일 수요에서 제어 방식 비교";
+  el("referencePolicy").textContent = modeTitle(base);
   el("mismatch").hidden = matched;
   el("policyResults").hidden = !matched;
   const canPool = demos === bundled && matched && records.every(r =>
@@ -1025,7 +1060,7 @@ function showPolicies(local) {
   });
   if (!matched) return;
   const rows = records.map(record => pooled ? record.pooled : record.summary);
-  if (hasImproved) showPair(network, records, requested);
+  if (paired) showPair(network, records, requested);
   const perRequest = row => row.requested > 0 && Number.isFinite(row.total_delay_s)
     ? row.total_delay_s / row.requested : null;
   const reported = ([, , key]) => typeof key === "function" || rows.some(row => Object.hasOwn(row, key));
@@ -1053,6 +1088,56 @@ function showPolicies(local) {
   el("policyIncidents").hidden = !rows.some(row => row.collisions || row.teleports);
 }
 
+function showVariants(network, seed, references) {
+  const entries = (window.AREBIC_VARIANTS || []).filter(r => r.network === network && r.seed === seed);
+  const names = [
+    ["baseline", "기존 AReBIC"], ["off", "직전 개선형"],
+    ["lanes", "차로 유지 추가"], ["warning", "안전거리 안내까지 추가"]
+  ];
+  const rows = names.map(([key]) => entries.find(r => r.variant === key));
+  // Older cached variants must not accompany a freshly published pair.
+  const box = el("variantStudy");
+  box.hidden = true;
+  if (!rows.every(r => r && r.network_sha256 === references[0].network_sha256 &&
+      r.demand_sha256 === references[0].demand_sha256) ||
+      ![rows[0], rows[3]].every((r, i) => ["arrived", "ssam_conflicts", "j67_rear_end_30m",
+        "j67_entries", "j299_crossing", "total_delay_s"].every(k => r[k] === references[i][k]))) return;
+  const body = el("variantBody");
+  body.replaceChildren();
+  const metrics = [
+    ["j67_entries", 0], ["j67_stop_pct", 1], ["changes", 0], ["j67_rear_end_30m", 0],
+    ["j67_rear_end_30m_per_1000_entries", 2], ["delay_per_request_s", 1], ["collisions", 0]
+  ];
+  const peak = Math.max(1, ...rows.map(row => row.j67_rear_end_30m_per_1000_entries));
+  rows.forEach((row, i) => {
+    const tr = document.createElement("tr");
+    const name = document.createElement("th");
+    name.scope = "row";
+    name.textContent = names[i][1];
+    tr.append(name);
+    for (const [key, digits] of metrics) {
+      const cell = document.createElement("td");
+      const value = row[key];
+      cell.textContent = Number.isFinite(value) ? value.toLocaleString("ko-KR",
+        {minimumFractionDigits: digits, maximumFractionDigits: digits}) : "–";
+      if (key === "j67_rear_end_30m_per_1000_entries" && Number.isFinite(value)) {
+        cell.style.setProperty("--bar", (value / peak * 100) + "%");
+        cell.className = "exposureBar";
+      }
+      tr.append(cell);
+    }
+    body.append(tr);
+  });
+  const count = n => n.toLocaleString("ko-KR");
+  const pair = field => count(rows[0][field]) + " → " + count(rows[3][field]);
+  el("crossingExposure").textContent = "299·300번 통과 대수는 기존형에서 개선형 순으로 직진 " +
+    pair("j299_major_passed") + "대, 양보 차로 " + pair("j299_minor_passed") +
+    "대입니다. 양보 차로 진입로에서 정지한 시간의 합은 " + pair("j299_minor_stopped_s") + "대·초입니다.";
+  el("variantCaption").textContent = (network === "va" ? "VA 전체망" : "VA 부분망") +
+    (seed === "pooled" ? " · 시드 1~3 합산" : " · 시드 " + seed);
+  box.hidden = false;
+}
+
 function showPair(network, records, requested) {
   const paired = window.AREBIC_PAIRED;
   if (!Array.isArray(paired?.rows) || paired.junction !== "67" || paired.radius_m !== 100) return;
@@ -1062,33 +1147,52 @@ function showPair(network, records, requested) {
     row.network === network && row.seed === seed && row.policy === policyOf(record)));
   if (controllers.length !== 2 || rows.some((row, i) => {
     const reference = pooled ? controllers[i].pooled : controllers[i].summary;
-    return !row || row.requested !== requested || row.arrived !== reference.arrived ||
+    return !row || row.network_sha256 !== controllers[i].pooled?.network_sha256 ||
+      row.requested !== requested || row.arrived !== reference.arrived ||
       row.ssam_conflicts !== reference.ssam_conflicts || row.collisions !== reference.collisions ||
       (!pooled && (row.demand_sha256 !== reference.demand_sha256 ||
         row.j67_entries !== controllers[i].stops?.["67"]?.entries));
   })) return;
   pairRecords = controllers;
+  showVariants(network, seed, rows);
   el("pairReview").hidden = false;
   el("pairTitle").textContent = "기존 AReBIC과 개선 AReBIC 비교 · " + (pooled ? "시드 1~3 합산" : "시드 " + seed);
   el("pairScope").textContent = network === "va" ? "VA 전체망" : "VA 부분망";
+  const {lane_holds_67: holds, headway_alerts_67: alerts} = rows[1];
+  const note = el("laneNote");
+  note.hidden = !Number.isInteger(holds);
+  if (!note.hidden) {
+    const advised = Number.isInteger(alerts);
+    note.textContent = "67번에서는 일반 차량과 CV가 모두 차로 유지" +
+      (advised ? "와 차간거리" : "") + " 안내에 응한다고 가정했습니다. 목표 속도는 CV에만 전송합니다. " +
+      "개선형의 차로 유지 구간 진입은 " + holds.toLocaleString("ko-KR") + "회" +
+      (advised ? ", 차간거리 안내 반응은 " + alerts.toLocaleString("ko-KR") + "회" : "") + "입니다.";
+  }
   metricTable("pairedSite", controllers, rows, [
-    ["진입 전 정지율", "%", "j67_stop_pct", 1, true],
-    ["추돌형 상충", "건/1,000회 진입", "j67_rear_end_per_1000_entries", 2, true],
-    ["반경 100 m 추돌형", "건", "j67_rear_end"],
+    ["반경 30 m 추돌형", "건", "j67_rear_end_30m", 0, true],
+    ["30 m 추돌형 상충률", "건/1,000회 진입", "j67_rear_end_30m_per_1000_entries", 2, true],
+    ["30 m 내 급감속 동반", "건", "j67_rear_end_30m_hard_braking"],
+    ["30 m 내 TTC 0.5초 미만", "건", "j67_rear_end_30m_short_ttc"],
+    ["30 m 내 SUMO 충돌", "건", "j67_collisions_30m"],
     ["반경 50 m 추돌형", "건", "j67_rear_end_50m"],
-    ["반경 30 m 추돌형", "건", "j67_rear_end_30m"],
-    ["추돌형 중 급감속", "건", "j67_rear_end_hard_braking"],
-    ["추돌형 중 TTC 0.5초 미만", "건", "j67_rear_end_short_ttc"],
+    ["반경 100 m 추돌형", "건", "j67_rear_end"],
+    ["100 m 추돌형 상충률", "건/1,000회 진입", "j67_rear_end_per_1000_entries", 2],
+    ["100 m 내 급감속 동반", "건", "j67_rear_end_hard_braking"],
+    ["100 m 내 TTC 0.5초 미만", "건", "j67_rear_end_short_ttc"],
+    ["진입 전 정지율", "%", "j67_stop_pct", 2, true],
     ["진입", "건", "j67_entries"],
     ["정지 후 진입", "건", "j67_stopped"],
     ["종료 시 미진입", "건", "j67_pending"]
   ]);
   metricTable("pairedNetwork", controllers, rows, [
-    ["진입 전 정지율", "%", "stop_pct", 1, true],
+    ["299·300번 반경 30 m 교차형", "건", "j299_crossing", 0, true],
+    ["299·300번 반경 30 m SUMO 충돌", "건", "j299_collisions"],
+    ["진입 전 정지율", "%", "stop_pct", 2, true],
     ["추돌형 상충", "건/1,000대·km", "rear_end_per_1000_vehicle_km", 2, true],
     ["추돌형 상충", "건", "rear_end"],
+    ["교차형 상충", "건/1,000대·km", "crossing_per_1000_vehicle_km", 2],
     ["교차형 상충", "건", "crossing"],
-    ["299번 반경 30 m 교차형", "건", "j299_crossing"],
+    ["차로 변경형 상충", "건/1,000대·km", "lane_change_per_1000_vehicle_km", 2],
     ["차로 변경형 상충", "건", "lane_change"],
     ["요청당 지체", "초", "delay_per_request_s", 2],
     ["도착", "대", "arrived"],
@@ -1139,11 +1243,17 @@ function metricTable(id, records, rows, metrics) {
         cell.append(delta);
         if (peak && Number.isFinite(value)) cell.style.setProperty("--bar", (100 * value / peak) + "%");
       }
-      if (["collisions", "teleports"].includes(key) && value > 0) cell.classList.add("incident");
+      if (["collisions", "teleports", "j67_collisions_30m", "j299_collisions"].includes(key) && value > 0) {
+        cell.classList.add("incident");
+      }
       row.append(cell);
     });
     body.append(row);
   }
+}
+
+function archiveLabel(record) {
+  return record.map?.priority?.some(n => n.id === "299") ? "신호 실험" : "복원 전";
 }
 
 function showChoices(key) {
@@ -1157,7 +1267,8 @@ function showChoices(key) {
   for (const [name, record] of choices(network)) {
     const cv = Number((100 * record.penetration).toFixed(2));
     const title = name === "optimized" ? "최적화 신호" : modeTitle(record);
-    select.add(new Option(name === "local" ? filename : title + " · CV " + cv + "%", name));
+    const archive = demos === bundled && record.study === "archive" ? archiveLabel(record) + " · " : "";
+    select.add(new Option(name === "local" ? filename : archive + title + " · CV " + cv + "%", name));
   }
   select.value = key;
   const local = key === "local";
@@ -1206,7 +1317,8 @@ function load(key) {
   }
   if (demos === bundled) lastDemo = key;
   const local = key === "local";
-  const compare = Boolean(data) && !local && networkOf(data) === networkOf(record);
+  const compare = Boolean(data) && !local && networkOf(data) === networkOf(record) &&
+    (demos !== bundled || data.study === record.study);
   const resume = compare && playing;
   const time = compare && data.frames[frame][0];
   data = record;
@@ -1279,12 +1391,19 @@ el("junction").onchange = event => {
   else zoomAt(0);
 };
 el("busy").onclick = busyJunction;
-el("zoom67").onclick = () => {
-  const site = signals.find(node => node.id === "67");
-  if (site) {
-    goToJunction(site);
-    cars.scrollIntoView({block: "center"});
-  }
+for (const id of ["67", "299"]) {
+  el("zoom" + id).onclick = () => {
+    const site = junctions.find(node => node.id === id);
+    if (site) {
+      goToJunction(site);
+      cars.scrollIntoView({block: "center"});
+    }
+  };
+}
+el("siteRadius").onchange = () => {
+  chooseEvent(-1);
+  showSiteTools();
+  drawCars();
 };
 el("incident").onchange = event => {
   const i = Number(event.target.value);
@@ -1323,7 +1442,10 @@ for (const button of networkButtons) {
   button.disabled = true;
   button.onclick = () => {
     const network = button.dataset.network;
-    if (network !== networkOf(data)) load(choices(network)[0][0]);
+    if (network !== networkOf(data)) {
+      const preferred = demos === bundled && network + "_improved";
+      load(demos.has(preferred) ? preferred : choices(network)[0][0]);
+    }
   };
 }
 el("open").onclick = () => el("file").click();
