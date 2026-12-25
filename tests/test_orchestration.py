@@ -88,10 +88,13 @@ class RequestOrderTests(unittest.TestCase):
     def test_public_request_replays(self):
         docs = Path(__file__).parents[1] / "docs"
         records = manifest(docs, "requests.js", "AREBIC_REQUESTS")
-        self.assertEqual(set(records), {n + "_requests" for n in ("single", "va", "district")})
+        self.assertEqual(set(records), {"single_requests", "va_requests", "district_requests",
+                                        "va_hybrid", "district_hybrid"})
         for record in records.values():
-            self.assertTrue(record["orchestrate"])
-            self.assertEqual(record["penetration"], 1)
+            hybrid = record["study"] == "hybrid"
+            self.assertEqual(record["hybrid"], hybrid)
+            self.assertEqual(record["orchestrate"], not hybrid)
+            self.assertEqual(record["penetration"], .5 if hybrid else 1)
             self.assertEqual(record["coverage"]["range_m"], CHECKPOINTS[0][0])
             allowed = {s["lane"]: s for s in record["coverage"]["lanes"]}
             self.assertEqual(len(record["frames"]), 240)
@@ -114,7 +117,7 @@ class RequestOrderTests(unittest.TestCase):
                     self.assertLessEqual(distance, 91.44)
                     self.assertIn(turn, ("L", "T", "R", "U"))
                     if v[6]:
-                        self.assertLessEqual(distance, 30.48)
+                        self.assertLessEqual(distance, 38. if hybrid else 30.48)
                         self.assertEqual(allowed[v[8]]["offset"], 0.)
                         granted += 1
                     total += 1

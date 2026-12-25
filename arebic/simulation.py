@@ -52,9 +52,16 @@ class Experiment:
     improved: bool = False
     guard67: str = ""  # improved default = queue, otherwise disabled
     orchestrate: bool = False
+    hybrid: bool = False
+
+    @property
+    def upstream_requests(self):
+        return self.orchestrate or self.hybrid
 
     @property
     def policy(self):
+        if self.hybrid:
+            return "hybrid"
         if self.orchestrate:
             return "orchestrate"
         if self.improved:
@@ -62,6 +69,9 @@ class Experiment:
         return "optimized" if self.selected_plan or self.regional_plan != "fixed" else self.mode
 
     def validate(self) -> None:
+        if self.hybrid and (self.orchestrate or self.improved or self.mode != "arebic"
+                            or self.network == "single" or self.backend != "cpu"):
+            raise ValueError("--hybrid requires regional CPU AReBIC as a standalone policy")
         if self.orchestrate and (self.improved or self.mode != "arebic" or self.backend != "cpu"):
             raise ValueError("--orchestrate is a separate CPU AReBIC policy, not a platoon experiment")
         if self.guard67 and (not self.improved or self.guard67 not in ("off", "lanes", "warning", "queue")):
@@ -311,7 +321,7 @@ def run(experiment: Experiment, directory: Path, *, gui=False, replay=False) -> 
         routes = {r.get("id"): tuple(r.get("edges").split()) for r in demand.iter("route")}
         static_routes = {v.get("id"): routes[v.get("route")] for v in demand.iter("vehicle")}
         fields.remove(tc.VAR_EDGES)
-    if replay or experiment.orchestrate:
+    if replay or experiment.upstream_requests:
         fields.append(tc.VAR_ACCELERATION)
     if replay:
         fields.extend((tc.VAR_POSITION, tc.VAR_ANGLE, tc.VAR_SIGNALS))
@@ -324,7 +334,8 @@ def run(experiment: Experiment, directory: Path, *, gui=False, replay=False) -> 
         events = csv.writer(stack.enter_context(
             (directory / "events.csv").open("w", newline="", encoding="utf8")))
         events.writerow(EVENT_COLUMNS + (["junction"] if regional else []) +
-                        (["acceleration_m_s2", "first_seen_s"] if experiment.orchestrate else []))
+                        (["acceleration_m_s2", "first_seen_s"] if experiment.upstream_requests else []) +
+                        (["plan_rank", "priority_basis", "queue_shift_s"] if experiment.hybrid else []))
         # In an hour-long run the compressed FCD is also the trajectory
         # source for the web player. SUMO does not store reservation status.
         grants = None
@@ -336,12 +347,12 @@ def run(experiment: Experiment, directory: Path, *, gui=False, replay=False) -> 
         try:
             traci.simulation.subscribe(sim_fields)
             control = None
-            request_step = experiment.step if experiment.orchestrate else None
+            request_step = experiment.step if experiment.upstream_requests else None
             if experiment.mode == "arebic":
-                if experiment.improved:
+                if experiment.improved or experiment.hybrid:
                     from .cooperative import CooperativeController
                     control = CooperativeController(directory / "network.net.xml", events, experiment.step,
-                                                    experiment.guard67 or "queue")
+                                                    experiment.guard67 or "queue", hybrid=experiment.hybrid)
                 elif regional:
                     from .va_control import RegionalController
                     control = RegionalController(directory / "network.net.xml", events, gpu or schedule,
@@ -355,7 +366,7 @@ def run(experiment: Experiment, directory: Path, *, gui=False, replay=False) -> 
                 header = dict(asdict(experiment), center=network.center, lanes=network.lanes,
                               turns=turn_masks(path))
                 if control:
-                    extra = control.upstream.links if regional and experiment.orchestrate else None
+                    extra = control.upstream.links if regional and experiment.upstream_requests else None
                     header["coverage"] = coverage(path, extensions=extra)
                 if regional:
                     header.update(policy=experiment.policy, greens=None, min_greens=None)
@@ -380,7 +391,7 @@ def run(experiment: Experiment, directory: Path, *, gui=False, replay=False) -> 
                         grants.write(",".join(sorted(granted)) + "\n")
                     if replay:
                         frame = [now, stats["arrived"], list(_replay_frame(
-                            vehicles, granted, control.trace if experiment.orchestrate else None))]
+                            vehicles, granted, control.trace if experiment.upstream_requests else None))]
                         if step:
                             stream.write(",")
                         stream.write(json.dumps(frame, separators=(",", ":")))

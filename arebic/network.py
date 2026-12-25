@@ -5,6 +5,7 @@ from pathlib import Path
 import xml.etree.ElementTree as ET
 
 from .paths import path_for
+from .turns import separated
 
 
 @dataclass(frozen=True)
@@ -32,8 +33,8 @@ class Network:
             raise ValueError("Expected the AReBIC junction J")
         center = (float(junction.attrib["x"]), float(junction.attrib["y"]))
         lanes = {lane.attrib["id"]: lane.attrib for lane in root.iter("lane")}
-        shapes = [[tuple(map(float, point.split(","))) for point in lane["shape"].split()]
-                  for lane in lanes.values()]
+        shapes = {name: [tuple(map(float, p.split(","))) for p in lane["shape"].split()]
+                  for name, lane in lanes.items()}
         lengths = {key: float(lane["length"]) for key, lane in lanes.items()}
         via = {c.attrib["from"] + "_" + c.attrib["fromLane"]: c.get("via")
                for c in root.iter("connection") if c.attrib["from"].startswith(":")}
@@ -42,7 +43,7 @@ class Network:
         ends = junction.attrib["intLanes"].split()
         masks = {int(req.attrib["index"]): req.attrib["foes"][::-1]
                  for req in junction.iter("request")}
-        links = {}
+        links, traces = {}, {}
         for c in root.findall("connection[@tl='J']"):
             parts = [c.attrib["via"]]
             while via.get(parts[-1]):
@@ -54,18 +55,29 @@ class Network:
             length = sum(lengths[p] for p in parts)
             speed = min(float(lanes[p]["speed"]) for p in parts)
             index = int(c.attrib["linkIndex"])
+            traces[index] = [point for part in parts for point in shapes[part]]
             links[index] = (inbound, outgoing, ends.index(parts[-1]), detector, turn,
                             path_for(detector, turn, length), speed)
         if set(links) != set(range(36)) or len(ends) != 36:
             raise ValueError("Expected 36 individually controlled movements")
         movements = {}
-        for i, (src, dst, request, detector, turn, cells, speed) in links.items():
-            # Explicitly guard merges as well as conflicts in either direction.
-            foes = frozenset(j for j, (other_src, other_dst, other, *_) in links.items()
-                             if i != j and (src == other_src or dst == other_dst
-                                            or masks[request][other] == "1"
-                                            or masks[other][request] == "1"))
-            movements[src, dst.rsplit("_", 1)[0]] = Movement(i, detector, turn, cells, speed, foes)
+        foes = {i: set() for i in links}
+        for i, (src, dst, request, detector, turn, cells, speed) in sorted(links.items()):
+            target = dst.rsplit("_", 1)[0]
+            for j in range(i + 1, len(links)):
+                source, dest, other, _, direction, path, _ = links[j]
+                # SUMO can flag all opposing turns into one exit road.
+                # Exempt only physically separate pairs with disjoint cells.
+                if (src != source and dst != dest and target == dest.rsplit("_", 1)[0]
+                        and {turn, direction} == {"L", "R"}
+                        and {k for k, _ in cells}.isdisjoint(k for k, _ in path)
+                        and separated(traces[i], traces[j])):
+                    continue
+                if (src == source or dst == dest or masks[request][other] == "1"
+                        or masks[other][request] == "1"):
+                    foes[i].add(j)
+                    foes[j].add(i)
+            movements[src, target] = Movement(i, detector, turn, cells, speed, frozenset(foes[i]))
         if len(movements) != 36:
             raise ValueError("Missing or ambiguous lane-to-destination mapping")
-        return cls(lengths, movements, center, shapes)
+        return cls(lengths, movements, center, list(shapes.values()))

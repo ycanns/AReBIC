@@ -103,7 +103,7 @@ def _overlap(first, second):
     return False
 
 
-def _junction(node, size, connections, lanes, via):
+def _junction(node, size, connections, lanes, via, parallel_turns=False):
     jid = node.attrib["id"]
     # SUMO's request index comes from the LAST internal part's position in
     # intLanes. Traffic-light link indices are an independent enumeration.
@@ -135,6 +135,7 @@ def _junction(node, size, connections, lanes, via):
     if set(links) != indices or {link[2] for link in links.values()} != indices:
         raise ValueError(f"Incomplete link mapping at {jid}")
     grid = _grid(traces.values())
+    cells = {i: _cells(trace, grid) for i, trace in traces.items()}
     detectors, movements, foes = {}, defaultdict(list), defaultdict(set)
     for i in range(size):
         src, dst, request, speed, turn = links[i]
@@ -143,14 +144,22 @@ def _junction(node, size, connections, lanes, via):
         edge = src.rsplit("_", 1)[0]
         target = dst.rsplit("_", 1)[0]
         for j in range(i + 1, size):
-            source, dest, other, _, _ = links[j]
+            source, dest, other, _, other_turn = links[j]
             divergent = edge == source.rsplit("_", 1)[0] and target != dest.rsplit("_", 1)[0]
-            if (src == source or dst == dest or divergent or masks[request][other] == "1"
-                    or masks[other][request] == "1" or _overlap(traces[i], traces[j])):
+            physical = src == source or dst == dest or divergent or _overlap(traces[i], traces[j])
+            conflict = masks[request][other] == "1" or masks[other][request] == "1"
+            if (parallel_turns and conflict and not physical and {turn, other_turn} == {"L", "R"}
+                    and edge != source.rsplit("_", 1)[0] and target == dest.rsplit("_", 1)[0]
+                    and set(dict(cells[i])).isdisjoint(dict(cells[j]))):
+                # Only lift the SUMO mask when even the buffered swept bodies
+                # stay on opposite sides of a separating line through the turn.
+                from .turns import separated
+                conflict = not separated(traces[i], traces[j])
+            if physical or conflict:
                 foes[i].add(j)
                 foes[j].add(i)
         detector = detectors.setdefault(src, len(detectors) + 1)
-        movements[src, target].append(Movement(i, detector, turn, _cells(traces[i], grid),
+        movements[src, target].append(Movement(i, detector, turn, cells[i],
                                                speed, frozenset(foes[i])))
     receivers = {i: (dst, float(lanes[dst]["length"])) for i, (src, dst, request, speed, turn)
                  in links.items()}
@@ -159,7 +168,7 @@ def _junction(node, size, connections, lanes, via):
                     frozenset(link[1] for link in links.values()), receivers)
 
 
-def load_junctions(path: Path) -> dict[str, Junction]:
+def load_junctions(path: Path, *, parallel_turns=False) -> dict[str, Junction]:
     """Read every independently signalized VA node. Leave priority nodes untouched."""
     root = ET.parse(path)
     lanes = {lane.attrib["id"]: lane.attrib for lane in root.iter("lane")}
@@ -174,7 +183,7 @@ def load_junctions(path: Path) -> dict[str, Junction]:
     for program in root.iter("tlLogic"):
         jid = program.attrib["id"]
         size = len(program.find("phase").attrib["state"])
-        result[jid] = _junction(nodes[jid], size, by_signal[jid], lanes, via)
+        result[jid] = _junction(nodes[jid], size, by_signal[jid], lanes, via, parallel_turns)
     if not result or set(result) != set(by_signal):
         raise ValueError("Expected a complete set of independent VA traffic lights")
     return result

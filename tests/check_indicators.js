@@ -71,7 +71,7 @@ async function checkExamples() {
       assert(window.AREBIC_RSE.valid(coverage), name);
       if (r.network !== "single") {
         assert.equal(window.AREBIC_RSE.range(coverage.lanes, {id:"67"}),
-                     r.orchestrate ? "91.44 m" : "28.13–91.44 m");
+                     r.orchestrate || r.hybrid ? "91.44 m" : "28.13–91.44 m");
       }
     }
     const lamp = create(r);
@@ -102,10 +102,10 @@ async function checkExamples() {
       assert.deepEqual(lamp.example(side, r.frames.length), lamp.example(side, 0));
     }
   }
-  assert.equal(Object.keys(all).length, 18);
+  assert.equal(Object.keys(all).length, 20);
   assert.equal(streams, 10);
   assert(observed > 0);
-  console.log("Verified 18 left/right pairs,", observed, "measured blinker samples");
+  console.log("Verified 20 left/right pairs,", observed, "measured blinker samples");
 }
 
 checkExamples().catch(error => { console.error(error); process.exitCode = 1; });

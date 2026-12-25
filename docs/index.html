@@ -4,9 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>SUMO + AReBIC</title>
-  <link rel="stylesheet" href="style.css?v=a5baa9544963">
-  <script defer src="demo.js?v=a57664300004"></script>
-  <script defer src="requests.js?v=1473549d7aa8"></script>
+  <link rel="stylesheet" href="style.css?v=1e403efc4aa1">
+  <script defer src="demo.js?v=d55ff57260c1"></script>
+  <script defer src="requests.js?v=87dae06c8ee9"></script>
   <script defer src="turns.js?v=c84df011e4d5"></script>
   <script defer src="indicators.js?v=242cbf9cb269"></script>
   <script defer src="rse.js?v=73c27d65690d"></script>
@@ -17,7 +17,7 @@
   <script defer src="stream.js?v=389d6e1430b1"></script>
   <script defer src="comparison.js?v=f8cdfc81ab63"></script>
   <script defer src="prior.js?v=90b724af5ddf"></script>
-  <script defer src="viewer.js?v=14c86a4607e9"></script>
+  <script defer src="viewer.js?v=e530611969ac"></script>
 </head>
 <body>
   <header>
@@ -30,7 +30,8 @@
         </svg>
         SUMO + AReBIC
       </h1>
-      <a href="https://github.com/ycanns/AReBIC">GitHub ↗</a>
+      <a class="fourwayLink" href="fourway.html" aria-label="VA AReBIC 네 가지 제어 방식의 효율과 SSAM 상충 비교">제어 4종 비교 →</a>
+      <a class="repoLink" href="https://github.com/ycanns/AReBIC">GitHub ↗</a>
       <button id="open">
         <svg width="18" height="18" viewBox="0 0 20 20" aria-hidden="true">
           <path d="M3 12v5h14v-5M10 13V3m-4 4 4-4 4 4"/>
@@ -161,13 +162,15 @@
             <h2 id="requestTitle">차량별 예약 순서</h2>
             <span id="requestScope"></span>
           </div>
-          <div class="requestScroll">
-            <table>
-              <thead><tr><th>순번</th><th>차량</th><th>진로</th><th>거리 (m)</th><th>속도 (km/h)</th><th>가속도 (m/s²)</th><th>요청 (초)</th><th>진입 예정 (초)</th><th>상태</th></tr></thead>
-              <tbody id="requestRows"></tbody>
-            </table>
+          <div id="requestWidth">
+            <div class="requestScroll" id="requestScroll" tabindex="0" role="region" aria-labelledby="requestTitle">
+              <table>
+                <thead><tr><th>순번</th><th>차량</th><th>진로</th><th>거리 (m)</th><th>속도 (km/h)</th><th>가속도 (m/s²)</th><th>요청 (초)</th><th>진입 예정 (초)</th><th>상태</th></tr></thead>
+                <tbody id="requestRows"></tbody>
+              </table>
+            </div>
           </div>
-          <p>차량을 누르면 해당 차량을 추적합니다. 순번은 현재 계획을 세운 순서이며, 진입 예정 시각은 매 스텝 갱신됩니다. 같은 차로에서 앞차를 추월할 수 없습니다.</p>
+          <p>표를 아래로 스크롤하면 7번째 차량부터 볼 수 있습니다. 차량을 누르면 해당 차량을 추적합니다. 순번은 현재 계획을 세운 순서이며, 진입 예정 시각은 매 스텝 갱신됩니다. 같은 차로에서 앞차를 추월할 수 없습니다.</p>
         </section>
         <section id="junctionReport" aria-labelledby="junctionScope" hidden>
           <div class="reportHeading">
@@ -456,7 +459,8 @@
       <h2>주행 기록 읽기</h2>
       <p id="method"></p>
       <p><b>OBU–RSE</b>를 켜면 차량 단말기와 노변 장치의 통신이 가능한 진입 차로가 파란색으로 표시됩니다. 하늘색 선은 통신 시작점입니다. <b>구간 맞춤</b>을 누르면 정지선부터 상류 경계까지 보입니다. 길이는 차로를 따라 최대 91.44 m입니다. 고정·최적화 신호에서는 이 표시를 사용하지 않습니다.</p>
-      <p><b>요청 순서</b>는 CV 100%로 120초간 실행한 별도 예제입니다. 후속 차량까지 계획하며, 차로와 진로가 맞지 않거나 진출 공간이 부족하면 해당 차량과 후속 차량의 예약을 보류합니다. 짧은 진입로에서는 다른 신호나 분기 없이 일대일로 이어지는 상류 차로까지 관측합니다. 1시간 기록의 제어기는 마지막 진입 차로만 관측했습니다.</p>
+      <p>목록의 <b>요청 순서</b>는 CV 100%로 120초간 실행한 별도 예제입니다. 후속 차량까지 계획하며, 차로와 진로가 맞지 않거나 진출 공간이 부족하면 해당 차량과 후속 차량의 예약을 보류합니다. 짧은 진입로에서는 다른 신호나 분기 없이 일대일로 이어지는 상류 차로까지 관측합니다.</p>
+      <p>목록의 <b>결합형</b>은 CV 50%로 120초간 실행한 예제입니다. <a href="fourway.html">VA 제어 4종 비교</a>에서는 기존형, 협력형, 요청 순서형, 결합형을 CV 50%로 1시간씩 실행한 결과를 볼 수 있습니다. 이 중 기본 재생 목록에 있는 1시간 기록은 기존형과 협력형(개선 AReBIC)입니다.</p>
       <p><b>좌회전 추적</b>과 <b>우회전 추적</b>은 해당 방향지시등이 켜지는 장면으로 이동합니다. 재생하면 차량의 앞뒤에서 주황색 불빛이 깜빡입니다. SUMO가 기록한 지시등을 우선하고, 꺼져 있는 구간의 회전과 차로변경은 주행 경로로 보완합니다. VA의 기존 1시간 기록은 모두 추정값입니다. 추적 중에는 추정 여부를 따로 표시합니다.</p>
       <p>목록에서 번호를 고르거나 지도에 표시된 교차로를 누르면 확대됩니다. 파란 원은 신호 교차로입니다. <span id="priorityGuide" hidden>보라색 마름모는 연결부를 보정한 우선통행 교차로입니다. </span><b>차량 많은 곳</b>은 현재 시각에 반경 75 m 안에 차량이 가장 많은 신호 교차로를 찾아줍니다.</p>
       <p id="stopGuide" hidden>지도 아래의 진입 전 정지율은 재생 중인 방식의 시드 1 전체 기록을 사용합니다. 신호 교차로를 선택하면 해당 지점의 진입 기록을, 전체 보기에서는 모든 신호 교차로의 합계를 표시합니다. 복원망에서는 67번 추돌형 또는 299·300번 교차형 상충을 선택하고 같은 시각의 다른 제어 방식으로 전환할 수 있습니다. 302번에서는 이전 실험의 충돌 원인도 확인할 수 있습니다. 점선 원은 반경 30 m입니다.</p>
@@ -470,6 +474,8 @@
         <pre><code>python -m arebic --orchestrate --duration 120 --seed 1 --replay --output runs/demo</code></pre>
         <p>상단의 <b>기록 열기</b>에서 <code>runs/demo/replay.json</code>을 선택하세요. 파일은 브라우저 안에서만 읽습니다.
           고정 신호와 비교하려면 <code>--orchestrate</code>를 <code>--mode fixed</code>로 바꾸고 출력 폴더를 <code>runs/fixed</code>로 지정하세요.</p>
+        <p>VA 결합형의 차량별 예약과 실제 허가를 확인하려면 아래 명령을 실행하고 <code>runs/hybrid-demo/replay.json</code>을 여세요. 재생 시각을 옮긴 뒤 신호 교차로를 선택하면 지도 아래에 현재 계획이 나타납니다.</p>
+        <pre><code>python -m arebic --network va --mode arebic --hybrid --duration 120 --penetration 0.5 --seed 1 --replay --output runs/hybrid-demo</code></pre>
         <p>단일 교차로에서 신호 주기와 현시별 녹색 시간을 탐색하려면 다음 명령을 실행하고 <code>runs/search/winner/replay.json</code>을 여세요.</p>
         <pre><code>python -m arebic --optimize --cycles 68,78,88 --workers 4 --safety --replay --output runs/search</code></pre>
         <p>VA 전체망과 부분망에서 299·300번 상충 구역을 복원하고 302번을 보정한 도로망의 기존·개선 AReBIC을 비교하려면 SSAM 콘솔과 libsumo 1.29.0을 준비하세요. 원래 수요의 100%, CV 50%로 시드 1~3에서 한 시간씩 실행합니다. <code>runs/restored-after/paired.csv</code>에서 시드별 수치와 합산 결과를 볼 수 있습니다.</p>

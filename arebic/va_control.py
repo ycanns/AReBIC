@@ -22,8 +22,9 @@ HALTED_M_S = 0.1
 
 
 class RegionalController:
-    def __init__(self, path: Path, events, scheduler: Scheduler = schedule, *, request_step=None):
-        self.nodes = load_junctions(path)
+    def __init__(self, path: Path, events, scheduler: Scheduler = schedule, *, request_step=None, hybrid=False):
+        self.hybrid = hybrid
+        self.nodes = load_junctions(path, parallel_turns=hybrid)
         self.events = events
         self.gates = {j: Admission(scheduler) for j in self.nodes}
         self.trace = self.upstream = None
@@ -60,12 +61,16 @@ class RegionalController:
 
     def _record(self, j, now, car, event, plan=None, detector=""):
         self.counts[event] += 1
+        priority = []
+        if self.hybrid:
+            priority = self.gates[j].priorities[car.vehicle] if plan else ["", "", ""]
         self.events.writerow([now, car.vehicle, event, detector, car.movement.turn,
                               int(car.connected), round(car.distance, 3), round(car.speed, 3),
                               round(plan.arrival, 3) if plan else "",
                               round(plan.delay, 3) if plan else "",
                               round(plan.speed_cap, 3) if event == "advice" else "", j] +
-                             ([round(car.acceleration, 4), car.first_seen] if self.trace is not None else []))
+                             ([round(car.acceleration, 4), car.first_seen] if self.trace is not None else []) +
+                             priority)
 
     @staticmethod
     def _car(vid, data, move, first, distance, upstream=False):

@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<title>차량별 예약표 회귀 검사</title>
+<!-- Serve the repository on localhost and open /tests/check_viewer.html. -->
+<pre id="result">검사 중</pre>
+<iframe title="주행 뷰어" width="1420" height="910"></iframe>
+<script>
+"use strict";
+const player = document.querySelector("iframe");
+const result = document.querySelector("#result");
+const check = (ok, message) => { if (!ok) throw new Error(message); };
+const box = node => node.getBoundingClientRect();
+player.onload = () => {
+  try {
+    const doc = player.contentDocument;
+    const find = selector => doc.querySelector(selector);
+    const list = find("#requestScroll"), table = find("#requestRows");
+    const header = list.querySelector("th"), outer = find("#requestWidth");
+    const heights = () => [".stats", ".summary", "#plot", "#requestPanel"]
+      .map(selector => box(find(selector)).height).join();
+    const jump = index => {
+      find("#timeline").value = index;
+      find("#timeline").dispatchEvent(new Event("input"));
+    };
+    check(find("#time").textContent === "80" && find("#status").textContent === "일시 정지",
+          "회전 장면의 재생 시각");
+    const start = Number(find("#timeline").value);
+    const frames = player.contentWindow.AREBIC_REQUESTS.single_requests.frames;
+    const cases = [0, 1, 4, 6, 7].map(count => [count,
+      frames.findIndex(row => row[2].filter(car => car[10]).length === count)]);
+    for (const width of [1420, 940, 392, 320]) {
+      player.width = width;
+      jump(start);
+      const full = heights(), row = box(table.rows[0]).height, y = box(header).top;
+      check(table.rows.length > 7 && box(find("#plot")).height === 57, "차량 수와 그래프 높이");
+      check(list.clientHeight === box(header).height + 6 * row, "표 머리글과 여섯 행");
+      check(list.scrollWidth === list.clientWidth, "가로 스크롤 위치");
+      list.scrollTop = row;
+      outer.scrollLeft = 72;
+      const x = outer.scrollLeft;
+      jump(start + 1);
+      check(list.scrollTop === row && box(header).top === y, "스크롤 중 머리글 고정");
+      for (const [count, index] of cases) {
+        jump(index);
+        check(index >= 0 && table.rows.length === count && heights() === full, count + "대일 때 카드 높이");
+        check((list.scrollHeight > list.clientHeight) === (count > 6), "일곱 대부터 스크롤");
+      }
+      jump(start + 2);
+      check(list.scrollTop === row && outer.scrollLeft === x, "차량 수 변경 후 스크롤 복원");
+      list.scrollTop = list.scrollHeight;
+      check(Math.abs(box(table.lastElementChild).bottom - box(list).bottom) < 1, "마지막 행 노출");
+    }
+    find('[data-network="va"]').click();
+    const example = find("#example");
+    example.value = "va_hybrid";
+    example.dispatchEvent(new Event("change"));
+    check(!find("#requestPanel").hidden && table.rows.length && !list.scrollTop && !outer.scrollLeft,
+          "전체망 결합형 전환 시 새 예약표 표시");
+    find('[data-network="district"]').click();
+    check(example.value === "district_hybrid" && table.rows.length, "부분망 결합형 전환");
+    result.textContent = "PASS";
+  } catch (error) {
+    result.textContent = "FAIL " + error;
+    throw error;
+  }
+};
+player.src = "../docs/index.html?demo=single_requests&t=80&zoom=3";
+</script>
+</html>

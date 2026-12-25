@@ -1,5 +1,7 @@
 # SUMO + AReBIC
 
+[**VA 네 방식 비교**](https://ycanns.github.io/AReBIC/fourway.html) · [**부분망 결과**](https://ycanns.github.io/AReBIC/fourway.html?network=district) · 시드별 결과 CSV · [좌·우회전 동시 진입 장면](https://ycanns.github.io/AReBIC/?demo=single_requests&t=80&zoom=3)
+
 [**주행 기록 비교하기**](https://ycanns.github.io/AReBIC/?demo=va_arebic) · [**VA 부분망 비교**](https://ycanns.github.io/AReBIC/?demo=district_arebic) · [모형과 MATLAB 이식 내역](MODEL.md) · [개발 지침](AGENTS.md)
 
 AReBIC 단일 교차로와 VA 도로망의 교통·안전 실험을 **Python과 Eclipse SUMO**로 실행한다. 차량이 교차로에 접근하면 위치와 목적지에 따라 상충 지점의 점유 시간을 예측하고 커넥티드 차량(CV)의 속도와 차로별 진입 순서를 조정한다. 단일 교차로는 36개 이동을 다루며, VA 전체망은 51개 신호 교차로에서 756개 이동을 제어한다. MATLAB, VISSIM, 원본 연구 폴더 없이 실행할 수 있다.
@@ -9,6 +11,53 @@ AReBIC 단일 교차로와 VA 도로망의 교통·안전 실험을 **Python과 
 **교차로별 재생** · [67번 진출부 대기행렬](https://ycanns.github.io/AReBIC/?demo=va_improved&junction=67) · [302번 차로 연결](https://ycanns.github.io/AReBIC/?demo=va_improved&junction=302) · [302번 충돌 원인 분석](VA302.md)
 
 재생을 누르고 차량을 클릭하면 해당 차량의 ID와 속도를 보면서 이동을 따라간다. **교차로 확대** 목록이나 지도에서 파란 원을 누르면 신호 교차로의 진입 전 정지율이 나온다. 보라색 마름모는 수정한 우선통행 교차로다. [32번](https://ycanns.github.io/AReBIC/?demo=va_arebic&junction=32) · [82번](https://ycanns.github.io/AReBIC/?demo=va_arebic&junction=82) · [335번](https://ycanns.github.io/AReBIC/?demo=va_arebic&junction=335)에서 **수정 전 충돌 장면 보기**를 펼치면 이전 8초간의 차량 움직임을 따로 재생할 수 있다. **차량 많은 곳**은 현재 시각에 반경 75 m 안의 차량이 가장 많은 신호 교차로를 찾는다. 휠·핀치·+/−로 배율을 바꾸고 지도를 드래그할 수 있다. 주행 기록은 1분 단위로 불러오며 최신 브라우저에서 재생한다.
+
+## VA 네 방식의 교통 효율과 SSAM 비교
+
+[결합형 전체망 재생](https://ycanns.github.io/AReBIC/?demo=va_hybrid&junction=busy) · [결합형 부분망 재생](https://ycanns.github.io/AReBIC/?demo=district_hybrid&junction=busy) · [예약 방식과 회전 판정](MODEL.md#차량별-상류-예약과-협력-제어의-결합)
+
+**결합형**은 정지선까지 최대 91.44 m가 남은 지점부터 선두와 후속 차량의 첫 요청, 진로, 위치, 속도와 가감속을 기록한다. 차량별 통과 시각을 0.5초마다 다시 계산하며 인접 교차로의 대기열과 67번 진출부의 여유 공간을 반영한다. 상류에서 계획한 차량도 마지막 진입 차로에서 선두가 되어야 진입을 허가한다.
+
+네 방식은 302번을 보정한 동일한 도로망에서 원 수요 100%, CV 배정 확률 50%, 시드 1·2·3, 3,600초, 0.5초 간격으로 비교했다. 실행 환경은 CPU, libsumo 1.29.0, SUMO 스레드 1개다. 기존형과 협력형은 보관된 12회 실행을 사용했다. 요청 순서형과 결합형의 12회 실행에서 같은 망과 시드의 수요·도로망·설정 XML이 각각 바이트 단위로 일치했다. SSAM 3의 TTC 기준은 1.5초, PET 기준은 5초다.
+
+아래 차량 수와 상충 수는 시드 3개를 합한 값이다. 요청당 지체에는 미출발 대기와 종료 시점까지의 미완료 차량 지체가 포함된다. 상충률은 총주행 거리 1,000차량·km당 건수다.
+
+| 망 | 방식 | 미출발 | 운행 중 | 도착 | 지체(초/요청) | SSAM 상충 | 상충률 |
+|---|---|---:|---:|---:|---:|---:|---:|
+| 전체망 | 기존형 | 5,679 | 24,406 | 21,128 | 757.18 | 53,918 | 185.16 |
+| 전체망 | 협력형 | 3,544 | 18,757 | 28,912 | 427.97 | 31,316 | 82.39 |
+| 전체망 | 요청 순서형 | 4,782 | 24,533 | 21,898 | 722.42 | 41,552 | 138.49 |
+| 전체망 | 결합형 | 3,171 | 19,057 | 28,985 | 420.71 | 32,275 | 84.62 |
+| 부분망 | 기존형 | 6,645 | 5,120 | 7,717 | 989.39 | 19,574 | 465.88 |
+| 부분망 | 협력형 | 3,901 | 4,390 | 11,191 | 658.33 | 13,267 | 236.15 |
+| 부분망 | 요청 순서형 | 6,026 | 4,511 | 8,945 | 880.23 | 15,008 | 318.50 |
+| 부분망 | 결합형 | 3,651 | 4,360 | 11,471 | 633.11 | 14,478 | 251.18 |
+
+**결합형에서 요청당 지체가 가장 짧았고, 협력형에서 거리당 상충이 가장 적었다.** 협력형 대비 결합형은 전체망에서 73대, 부분망에서 280대가 더 도착했다. 지체는 각각 1.70%, 3.83% 줄었지만 상충률은 2.72%, 6.37% 높아졌다. 추돌형이 상충 증가분의 대부분을 차지했다. 전체망 시드 3에서는 결합형 지체가 434.91초로 협력형 416.40초보다 길었다. 세 시드의 합산 순위가 매번 반복되지는 않았다.
+
+24회 모두 SUMO 충돌과 강제 이동은 0건이었다. 협력형에서 결합형으로 바꾸면 반경 30 m 이내의 67번 추돌형 상충은 전체망 0→1건, 부분망 1→1건이었다. 302번 교차형은 전체망 0→2건, 부분망 0→3건이었다. 시드별 상충 유형과 긴급제동 경고를 함께 확인한다. SSAM은 모의 궤적의 상충을 검출한다. 이 차이로 실도로 사고율의 변화를 판단할 수 없다.
+
+**좌·우회전 병행 허가**도 결합형에 반영했다. [단일 교차로의 v28과 v37](https://ycanns.github.io/AReBIC/?demo=single_requests&t=80&zoom=3)은 서로 다른 차로로 진출하고 예약 격자와 차체 궤적도 겹치지 않았지만 기존 상충 표가 두 회전을 함께 막았다. 수정 전에는 우회전 차량이 좌회전 때문에 6초를 기다렸다. 다시 실행하니 둘 다 78.5초에 허가받고 79.5초에 진입했다. 동일 차로 합류와 실제 경로가 겹치는 이동은 잠금을 유지한다. VA 대조군은 이전 판정을 유지하므로 네 방식 비교에서 이 변경만의 효과를 분리할 수 없다.
+
+### 결합형 실행과 재현
+
+웹의 결합형 예제는 시드 1, CV 50%의 **별도 120초 기록**이다. 지도에서 신호 교차로를 선택하면 여섯 대까지 예약표에 보인다. 그 아래 차량은 표 안에서 스크롤해 확인한다. 전체 실험의 시드별 수치와 세 시드 합계는 [네 방식 비교 화면](https://ycanns.github.io/AReBIC/fourway.html)에서 선택한다.
+
+```sh
+python -m arebic --network va --hybrid --duration 120 --penetration 0.5 --replay --output runs/hybrid-demo
+```
+
+[SSAM 콘솔 설치](#교통안전-분석) 후 아래 명령으로 두 망의 24회 실험을 새 경로에서 실행한다. 기존 실행 결과만 검증할 때는 `--simulate`를 빼고 네 방식의 출력 루트를 지정한다. 각 경로 아래에는 `망/seed-번호/정책/`이 생긴다. `--workers`는 동시에 실행할 독립 실험 수다. 전체 궤적과 변환 중인 TRJ 파일에 여러 GB가 필요하다.
+
+```sh
+python -m pip install libsumo==1.29.0
+python -m arebic.ssam
+LIBSUMO_AS_TRACI=quiet python -m arebic.fourway --simulate --workers 3 \
+  --baseline runs/study/base --improved runs/study/coop \
+  --requests runs/study/request --hybrid runs/study/hybrid --output runs/study/report
+```
+
+`fourway.csv`는 시드별로 한 행씩 저장한다. `fourway.js`에는 24행과 합산 결과 8행이 들어간다. 두 파일을 확인한 뒤 `--simulate` 없이 `--output docs`로 다시 분석하면 공개 비교 화면의 데이터를 갱신한다.
 
 ## 상류에서 시작하는 차량별 예약
 
@@ -168,6 +217,7 @@ python -m arebic --gui --duration 300 --penetration 0.5 --scale 0.4 --output run
 |---|---:|---|
 | `--mode` | `arebic` | 단일 교차로 기본값. VA는 기본 `fixed`, 예약 제어는 `--mode arebic` |
 | `--orchestrate` | 꺼짐 | 차량별 요청 순서와 관측 가감속 반영. 세 망에서 CPU로 실행하며 기존형과 협력형은 별도 보존 |
+| `--hybrid` | 꺼짐 | VA에서 차량별 상류 예약, 시공간 예약과 인접 교차로 협력 및 분리 회전 병행 허가를 결합. CPU 전용 |
 | `--improved` | 꺼짐 | VA에서 개선 AReBIC 사용. 고정·최적화 신호나 Metal과 동시 사용 불가 |
 | `--duration` | 120 | 실행할 정수 초. 3,610초가 원 실험 길이 |
 | `--step` | 0.5 | 관측 간격, 0.1, 0.2, 0.5, 1.0초 중 선택 |
@@ -346,19 +396,23 @@ python -m arebic --transyt "/path/to/T7F_real.zip" --node 1 --phase-order 1,2,3,
 
 시간이 가장 짧은 안에서 SSAM 상충 건수가 늘었다. 이는 차량 주행 거리나 교통량으로 보정하지 않은 건수다. 실제 안전성이나 다른 시드에서의 우열을 단정할 수 없다.
 
-## 같은 수요로 두 방식 비교
+## 단일 교차로에서 같은 수요로 세 방식 비교
 
 ```sh
+export LIBSUMO_AS_TRACI=quiet
 python -m arebic --duration 3610 --seed 1 --output runs/full
+python -m arebic --duration 3610 --seed 1 --orchestrate --output runs/full-requests
 python -m arebic --duration 3610 --seed 1 --mode fixed --output runs/full-fixed
 cmp runs/full/demand.rou.xml runs/full-fixed/demand.rou.xml
+cmp runs/full/demand.rou.xml runs/full-requests/demand.rou.xml
 ```
 
-아래는 위 명령으로 얻은 **단일 시드 검증 결과**다. 수요 XML은 바이트 단위로 일치했다. 두 실험 모두 충돌과 강제 이동이 0건이었다.
+아래는 병행 회전 판정을 수정한 후의 **단일 시드 검증 결과**다. libsumo 1.29.0에서 3,610초간 실행했다. 세 방식의 수요 XML은 바이트 단위로 일치했고 모두 충돌과 강제 이동은 0건이었다. 이 단일망 장시간 검증에는 SSAM을 적용하지 않았다.
 
 | 방식 | 요청 | 미출발 | 종료 시 운행 중 | 도착 | 도착 차량 평균 통행 시간 | 평균 대기 시간 |
 |---|---:|---:|---:|---:|---:|---:|
-| AReBIC · CV 100% | 4,466 | 1,793 | 480 | 2,193 | 593.7초 | 317.1초 |
+| AReBIC · CV 100% | 4,466 | 1,391 | 481 | 2,594 | 509.6초 | 263.6초 |
+| 요청 순서형 · CV 100% | 4,466 | 2,403 | 488 | 1,575 | 815.4초 | 470.1초 |
 | 고정 신호 | 4,466 | 615 | 363 | 3,488 | 271.7초 | 139.5초 |
 
 이 조건에서 이식한 AReBIC의 처리량이 낮았다. 현재 구현은 선행 차량 후미가 교차로를 벗어날 때까지 상충 이동을 차단한다. 원본과의 수치 동등성이나 실제 도로의 안전성은 검증되지 않았다. 통행 시간과 대기 시간은 **도착한 차량만** 집계하며 출발 전 지연은 별도다. 정책 평가는 여러 시드와 수요 수준에서 미완료 차량도 함께 비교해야 한다.

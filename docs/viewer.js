@@ -10,11 +10,13 @@ const policyButtons = [...document.querySelectorAll("[data-policy]")];
 const originalButtons = policyButtons.filter(button => button.dataset.policy !== "improved");
 const networkOf = record => record.network || "single";
 const policyOf = record => record.policy ?? record.summary.policy ?? record.mode;
+const isHybrid = record => record.hybrid || policyOf(record) === "hybrid";
+const hasRequestPlans = record => record.orchestrate || isHybrid(record);
 const bundled = new Map(Object.entries(window.AREBIC_DEMOS || {}));
 for (const [name, record] of Object.entries(window.AREBIC_REQUESTS || {})) bundled.set(name, record);
 const rse = window.AREBIC_RSE;
 const lamps = window.AREBIC_INDICATORS;
-let coverage = [], showCoverage = true, blinker, lastTable;
+let coverage = [], showCoverage = true, blinker, lastTable, requestView;
 const query = new URLSearchParams(window.location.search);
 const requestedDemo = query.get("demo");
 let initialJunction = query.get("junction");
@@ -155,8 +157,9 @@ function prepareMap() {
   el("lampSource").textContent = inferred ? "주행 경로 기반 추정" : "SUMO · 경로 보완";
   el("turnRight").disabled = !blinker.example(1);
   el("turnLeft").disabled = !blinker.example(2);
-  el("requestPanel").hidden = !data.orchestrate;
+  el("requestPanel").hidden = !hasRequestPlans(data);
   lastTable = null;
+  requestView = null;
   prepareJunctions(data.junctions ?? map?.junctions, demos === bundled && map?.priority);
   roadLines = {
     lanes: data.lanes.map(lineBounds),
@@ -334,7 +337,7 @@ function goToJunction(node) {
   el("junction").value = node.id;
   showJunctionReport();
   focus = [node.x, node.y];
-  zoom = zoomFor(data.orchestrate && !node.priority ? 265 : width < 500 ? 80 : 110);
+  zoom = zoomFor(hasRequestPlans(data) && !node.priority ? 265 : width < 500 ? 80 : 110);
   drawRoads();
 }
 
@@ -605,14 +608,27 @@ function lampText(car) {
 }
 
 function showRequests(vehicles) {
-  if (!data.orchestrate) return;
+  if (!hasRequestPlans(data)) return;
   const tracked = followed !== null && vehicles.find(v => v[0] === followed);
   const junction = networkOf(data) === "single" ? "J" :
     tracked?.[10]?.[0] ?? (selectedJunction?.priority ? null : selectedJunction?.id);
   const key = JSON.stringify([frame, junction, followed]);
   if (key === lastTable) return;
   lastTable = key;
+  const vertical = el("requestScroll"), horizontal = el("requestWidth");
+  // Remember the user's position even if a shorter list temporarily clamps
+  // scrollTop. Reset only when a new recording or junction is selected.
+  if (requestView?.junction !== junction || !requestView) {
+    requestView = {junction, top: 0, left: 0};
+  } else {
+    if (vertical.scrollTop !== requestView.appliedTop) requestView.top = vertical.scrollTop;
+    if (horizontal.scrollLeft !== requestView.appliedLeft) requestView.left = horizontal.scrollLeft;
+  }
   rse.rows(vehicles, junction, followed, id => { setPlaying(false); follow(id); });
+  vertical.scrollTop = requestView.top;
+  horizontal.scrollLeft = requestView.left;
+  requestView.appliedTop = vertical.scrollTop;
+  requestView.appliedLeft = horizontal.scrollLeft;
 }
 
 function drawCars() {
@@ -1014,7 +1030,7 @@ function showAnalysis(summary) {
     commands.hidden = data.mode !== "arebic";
     commands.textContent = "누적 진입 허가 " + number(summary.grants) + "건 · CV 속도 명령 " +
       number(summary.speed_commands) + "건";
-    if (policyOf(data) === "improved" && Number.isInteger(summary.queue_messages)) {
+    if ((policyOf(data) === "improved" || isHybrid(data)) && Number.isInteger(summary.queue_messages)) {
       commands.textContent += " · 인접 교차로 대기열 반영 " + number(summary.queue_messages) + "회";
     }
   }
@@ -1059,6 +1075,7 @@ function choices(network) {
 }
 
 function modeTitle(record) {
+  if (isHybrid(record)) return "AReBIC · 결합형";
   if (record.orchestrate) return "AReBIC · 요청 순서";
   if (policyOf(record) === "optimized") return "최적화 신호";
   if (policyOf(record) === "improved") return "개선 AReBIC";
@@ -1069,6 +1086,7 @@ function modeTitle(record) {
 }
 
 function regionalControlText() {
+  if (isHybrid(data)) return "결합형은 정지선에서 최대 91.44 m 상류부터 차량별 요청과 가감속을 관측하고, 상충 구간의 점유 시간과 인접 교차로의 대기열을 반영해 통과 순서를 조정합니다. 파란색은 통신 구간, 하늘색 선은 통신 시작점, 노란 테두리는 실제 진입 허가입니다.";
   if (data.orchestrate) return "통신 구간에 들어온 차량의 경로, 속도와 가감속을 읽어 매 스텝 진입 순서를 다시 계획합니다. 파란색은 접근 차로의 관측 범위이고 하늘색 선은 통신 시작점입니다. 짧은 도로에서는 차로가 일대일로 이어지는 구간까지 관측합니다.";
   if (policyOf(data) === "improved") {
     return "개선 AReBIC은 상충 구간의 점유 시간을 예약하고, 인접 교차로의 대기열을 고려해 진입 순서와 CV의 접근 속도를 조정합니다. 67번은 출구 v76의 차로별 여유와 이미 허가한 차량을 확인해 다음 진입을 조절합니다. 하류의 102번은 v77 대기열의 통과 순위를 높입니다. 노란 테두리는 진입 허가를 받은 차량입니다.";
@@ -1394,7 +1412,7 @@ function showChoices(key) {
     " · CV " + Number((data.penetration * 100).toFixed(2)) + "% · " : "";
   const replayStep = data.replay_step ?? data.step;
   const simulation = replayStep === data.step ? "" : "계산 " + data.step + "초 · ";
-  const demand = data.orchestrate ? data.duration + "초 · " : network !== "single" && Number.isFinite(data.scale)
+  const demand = hasRequestPlans(data) ? data.duration + "초 · " : network !== "single" && Number.isFinite(data.scale)
     ? "수요 " + Number((100 * data.scale).toFixed(2)) + "% · " + (data.duration === 3600 ? "1시간 · " : "") : "";
   el("settings").textContent = prefix + demand + simulation + "기록 " + replayStep + "초 · 시드 " + data.seed;
 }
@@ -1427,7 +1445,7 @@ function openRecord(file, name) {
   load(comparison ? "fixed" : "local");
 }
 
-function load(key) {
+function load(key, initial = false) {
   const record = demos.get(key);
   if (!valid(record, demos === bundled)) {
     fileError("주행 기록을 읽을 수 없습니다. 다른 기록을 선택하세요.");
@@ -1450,7 +1468,9 @@ function load(key) {
   showConflicts();
   el("grantKey").hidden = fixed;
   if (networkOf(data) !== "single") {
-    el("method").textContent = "방식별로 신호 교차로의 제어 방법만 바꿉니다. 신호가 없는 교차로는 모두 같은 우선 통행 규칙을 따릅니다.";
+    el("method").textContent = isHybrid(data)
+      ? "교차로를 선택하면 차량별 최초 요청 시각과 현재 계획 순번을 볼 수 있습니다. 인접 교차로의 정체와 상충 구간의 예약에 따라 요청 시각과 계획 순서가 다를 수 있습니다."
+      : "방식별로 신호 교차로의 제어 방법만 바꿉니다. 신호가 없는 교차로는 모두 같은 우선 통행 규칙을 따릅니다.";
     if (data.replay_step > data.step) {
       el("method").textContent += " 이 예제는 " + data.step + "초마다 시뮬레이션과 안전 분석에 필요한 정보를 수집하고, 웹에서는 " + data.replay_step + "초 간격으로 기록을 재생합니다.";
     }
@@ -1479,9 +1499,12 @@ function load(key) {
   plot();
   // Keep the same simulation time when comparing runs with different steps.
   let index = local ? 0 : Math.floor(data.frames.length / 2);
-  if (!local && data.orchestrate) index = Math.max(0, index - 1);
-  if (compare) {
-    index = data.frames.findIndex(f => f[0] >= time);
+  if (!local && hasRequestPlans(data)) index = Math.max(0, index - 1);
+  // Apply shared links once. Switching records and opening local files must
+  // not reapply the time or the single-intersection magnification.
+  const target = initial && query.get("t") ? Number(query.get("t")) : time;
+  if (Number.isFinite(target) && target >= 0) {
+    index = data.frames.findIndex(f => f[0] >= target);
     if (index < 0) index = data.frames.length - 1;
   }
   clearTracking();
@@ -1490,11 +1513,13 @@ function load(key) {
   if (!compare) {
     focus = [...data.center];
     zoom = networkOf(data) === "single" ? 2.6 : 1;
+    const factor = Number(query.get("zoom"));
+    if (initial && networkOf(data) === "single" && Number.isFinite(factor) && factor > 1) zoom *= factor;
   }
   selectFrame(index);
   clock = data.frames[frame][0];
   drawRoads();
-  if (data.orchestrate && !initialJunction && networkOf(data) !== "single" &&
+  if (hasRequestPlans(data) && !initialJunction && networkOf(data) !== "single" &&
       !compare && !local) busyJunction();
   openInitialJunction();
   setPlaying(resume);
@@ -1599,7 +1624,9 @@ for (const button of networkButtons) {
   button.onclick = () => {
     const network = button.dataset.network;
     if (network !== networkOf(data)) {
-      const preferred = demos === bundled && network + (data.orchestrate ? "_requests" : "_improved");
+      const suffix = isHybrid(data) && network !== "single" ? "_hybrid"
+        : hasRequestPlans(data) ? "_requests" : "_improved";
+      const preferred = demos === bundled && network + suffix;
       load(demos.has(preferred) ? preferred : choices(network)[0][0]);
     }
   };
@@ -1884,4 +1911,4 @@ document.addEventListener("keydown", event => {
 });
 document.onvisibilitychange = () => { if (document.hidden && playing) setPlaying(false); };
 new ResizeObserver(drawRoads).observe(roads);
-load(lastDemo);
+load(lastDemo, true);

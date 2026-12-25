@@ -22,6 +22,7 @@ nav, .brand, .heading, .config, fieldset, h2, dl div, .speed { display: flex; al
 nav { height: 68px; gap: 24px; font-size: 14px; font-weight: 600 }
 .brand { margin-right: auto; gap: 10px; font-size: 21px; letter-spacing: -.8px; font-weight: 780 }
 a { color: var(--muted); text-decoration: none }
+.fourwayLink { color: var(--teal); font-weight: 720; white-space: nowrap }
 #open { padding: 10px 15px; color: white; background: #103842; border-radius: 9px; gap: 7px }
 .heading { justify-content: space-between; padding: 24px 0 18px; gap: 12px; flex-wrap: wrap }
 .networks { display: flex; background: #e4ecec; border-radius: 12px; padding: 4px; gap: 3px }
@@ -86,7 +87,6 @@ canvas { position: absolute; width: 100%; height: 100%; inset: 0 }
 #junction302 p { margin: 6px 0; font-size: 12px }
 #junction302 a, #exitStudy a, .studyArchive a { font-size: 13px; color: var(--teal); font-weight: 650; text-decoration: underline; text-underline-offset: 3px }
 #priorClip { margin-top: 9px; padding-top: 0; border: 0 }
-.dashboard:has(#priorClip[open]) aside { align-self: start }
 #priorClip summary { width: fit-content }
 #priorClip p { margin-top: 6px; color: var(--muted); font-size: 12px }
 #priorClip #priorSource { font-weight: 650; color: #354967 }
@@ -122,7 +122,9 @@ fieldset { gap: 15px; min-width: 0; border: 0; padding: 16px 20px }
 .clock { color: var(--muted); font-size: 13px; white-space: nowrap; min-width: 13ch; text-align: center }
 .clock b { color: #102c35 }
 select { border-radius: 7px; padding: 7px; color: inherit; background: #edf2f3; font-weight: 600; font-size: 14px }
-aside { display: grid; gap: 16px; grid-template-rows: 1fr auto }
+/* A changing reservation list or open junction report must not stretch the
+   live speed plot or push the summary down while a recording plays. */
+aside { display: grid; gap: 16px; align-self: start; align-items: start }
 aside section { padding: 22px 24px }
 h2, dl div { justify-content: space-between }
 h2 { font-size: 17px; letter-spacing: -.4px }
@@ -131,7 +133,8 @@ h2 { font-size: 17px; letter-spacing: -.4px }
 .speed { font-size: 13px; color: var(--muted); margin: 20px 0 12px; gap: 5px; align-items: baseline }
 strong { color: var(--teal); font-size: 35px; line-height: 1.1; margin-left: auto; letter-spacing: -.035em }
 .stats { display: flex; flex-direction: column }
-#plot { width: 100%; height: 57px; flex: 1; min-height: 48px; overflow: visible }
+#plot { display: block; width: 100%; height: 57px; flex: none; overflow: visible }
+#plot path, #plot line { vector-effect: non-scaling-stroke }
 .live, .phases, .regional { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr }
 .live { border-top: 1px solid var(--rule); padding-top: 14px; margin-top: 15px }
 .live div, .phases div, .regional div { flex-direction: column; gap: 4px }
@@ -139,7 +142,7 @@ strong { color: var(--teal); font-size: 35px; line-height: 1.1; margin-left: aut
 dt { color: var(--muted); font-size: 14px }
 dd { font-weight: 650; font-size: 15px }
 .live dt { font-size: 12px }
-.live dd { font-size: 20px }
+.live dd { font-size: 20px; line-height: 1.3; white-space: nowrap }
 .summary dl { margin-top: 16px; display: grid; gap: 13px }
 .summary .warning { color: #ae3717 }
 .analysis { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); column-gap: 18px }
@@ -311,11 +314,13 @@ pre { overflow-x: auto; color: #dafffa; background: #10333f; padding: 14px; bord
   .speed { margin-top: 10px }
 }
 @media (max-width: 460px) {
+  .repoLink { display: none }
   .policies:has([data-policy=improved]:not([hidden])) { display: grid; grid-template-columns: 1fr 1fr }
   #pairReview .policyTables th:first-child { width: 37% }
   #pairReview .policyTables .primaryMetric td { font-size: 13px }
 }
 @media (max-width: 355px) {
+  .brand svg { display: none }
   #open svg { display: none }
   #busy svg { display: none }
 }
@@ -345,10 +350,19 @@ pre { overflow-x: auto; color: #dafffa; background: #10333f; padding: 14px; bord
 #requestPanel { border-top: 1px solid var(--rule); padding: 12px 16px }
 #requestPanel h2 { font-size: 15px }
 #requestPanel p, #requestScope { font-size: 12px; color: var(--muted); margin-top: 6px; line-height: 1.5; word-break: keep-all }
-.requestScroll { margin-top: 8px; overflow: auto; max-height: 200px }
-.requestScroll table { margin: 0; font-size: 13px }
-.requestScroll th, .requestScroll td { padding: 6px 5px; text-align: right; border-bottom: 1px solid #e7eeef }
-.requestScroll th { position: sticky; top: 0; background: #edf5f7; font-size: 12px }
+/* Horizontal scrolling sits outside the 1 + 6 rows. A system scrollbar
+   must not take height from the sixth vehicle on narrow screens. */
+#requestWidth { margin-top: 8px; overflow-x: auto; overflow-anchor: none }
+.requestScroll {
+  --row: 32px;
+  height: calc(7 * var(--row)); width: max-content; min-width: 100%;
+  overflow-y: auto; scrollbar-gutter: stable; overflow-anchor: none;
+  scroll-padding-top: var(--row); outline-offset: -3px;
+}
+.requestScroll:has(tbody:empty)::after { content: "현재 표시할 예약이 없습니다."; display: block; margin: 48px 0; text-align: center; font-size: 13px; color: var(--muted) }
+.requestScroll table { margin: 0; border-collapse: separate; border-spacing: 0; font-size: 13px }
+.requestScroll th, .requestScroll td { height: var(--row); line-height: 18px; padding: 0 5px; text-align: right; border-bottom: 1px solid #e7eeef }
+.requestScroll th { position: sticky; top: 0; z-index: 1; background: #edf5f7; font-size: 12px }
 .requestScroll tr.selected { background: #d9f1ff }
 .requestScroll button { color: #076060; font-weight: 700; text-decoration: underline; text-underline-offset: 3px }
 .requestScroll .admitted { color: #795006; font-weight: 650 }
@@ -357,6 +371,9 @@ pre { overflow-x: auto; color: #dafffa; background: #10333f; padding: 14px; bord
   #mapTools div { width: 100%; gap: 6px }
   #coverageRange, #lampSource { flex: 1 }
   #requestPanel { padding: 12px 9px }
+  #requestPanel .reportHeading { display: block }
+  #requestScope { display: block; min-height: 1.5em }
+  .requestScroll { --row: 30px }
   #trackedSpeed { line-height: 1.35 }
   #trackedId { min-width: 52px }
 }

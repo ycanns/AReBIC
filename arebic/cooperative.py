@@ -10,7 +10,7 @@ import xml.etree.ElementTree as ET
 
 import traci.constants as tc
 
-from .controller import Plan, CLEARANCE_S
+from .controller import Plan, CLEARANCE_S, CHECKPOINTS
 from .va_control import RegionalController
 from .lane_guard import LaneGuard
 from .exit_meter import ExitMeter
@@ -89,14 +89,20 @@ class WindowGate:
         self.stream = {m.index: (src.rsplit("_", 1)[0], dest)
                        for (src, dest), moves in node.movements.items() for m in moves}
 
+    def _request_time(self, car):
+        return self.waiting[car.vehicle]
+
+    def _shift(self, movement):
+        return self.backlog.get(movement.index, 0.) - self.drain.get(movement.detector, 0.)
+
     def update(self, now, cars, crossing):
         lanes = defaultdict(list)
         for car in sorted(cars, key=lambda c: (c.distance, c.vehicle)):
             lanes[car.movement.detector].append(car)
         heads = [lane[0] for lane in lanes.values()]
-        keep = {c.vehicle for c in heads if self.active.get(c.vehicle) == c.movement}
+        keep = {c.vehicle for c in heads if not c.upstream and self.active.get(c.vehicle) == c.movement}
         self.active = {v: m for v, m in self.active.items() if v in crossing or v in keep}
-        ready = [c for c in heads if c.distance <= LOOKAHEAD_M and c.vehicle not in keep]
+        ready = [c for c in heads if not c.upstream and c.distance <= LOOKAHEAD_M and c.vehicle not in keep]
         self.waiting = {c.vehicle: self.waiting.get(c.vehicle, now) for c in ready}
 
         # Age upstream queues even when downstream storage is unavailable.
@@ -106,8 +112,7 @@ class WindowGate:
             m = c.movement
             # Bounded bias. A queued neighbour gets an earlier discharge
             # window, while competing flows retain their elapsed waiting age.
-            penalty = self.backlog.get(m.index, 0.) - self.drain.get(m.detector, 0.)
-            return (self.waiting[c.vehicle] + penalty, c.first_seen, m.detector)
+            return (self._request_time(c) + self._shift(m), c.first_seen, m.detector)
 
         ready.sort(key=rank)
         blocked = set()
@@ -145,6 +150,25 @@ class WindowGate:
                 self.active[c.vehicle] = c.movement
         return self.active.keys() - crossing, plans
 
+    def _sequence(self, lanes, keep, priority):
+        # Existing grants first. Schedule every eligible lane head before
+        # any follower, then one vehicle per queue at each subsequent depth.
+        groups = sorted(lanes.values(), key=lambda q: (
+            q[0].vehicle not in keep, priority.get(q[0].vehicle, len(priority)),
+            self.stream[q[0].movement.index] != self.anchor,
+            q[0].first_seen, q[0].movement.detector))
+        for depth in range(max(map(len, groups), default=0)):
+            for queue in groups:
+                if depth >= len(queue):
+                    continue
+                yield queue, depth
+
+    def _earliest(self, car):
+        # Earliest arrival with finite acceleration up to cruise speed.
+        v = min(car.speed, car.cruise)
+        ramp = min((car.cruise - v) / 2., (math.sqrt(v*v + 4.*car.distance) - v) / 2.)
+        return ramp + max(0., car.distance - ramp * (v + ramp)) / car.cruise
+
     def _slots(self, now, lanes, keep, priority, crossing):
         # Relative seconds to the latest occupied cell and movement clearance.
         occupied, release = {}, {}
@@ -153,59 +177,51 @@ class WindowGate:
             clear = self.remaining[vid]
             for foe in m.foes:
                 release[foe] = max(release.get(foe, 0.), clear)
-        # Existing grants first. Schedule every eligible lane head before
-        # any follower, then one vehicle per queue at each subsequent depth.
-        groups = sorted(lanes.values(), key=lambda q: (
-            q[0].vehicle not in keep, priority.get(q[0].vehicle, len(priority)),
-            self.stream[q[0].movement.index] != self.anchor,
-            q[0].first_seen, q[0].movement.detector))
         plans = {}
-        for depth in range(max(map(len, groups), default=0)):
-            for queue in groups:
-                if depth >= len(queue):
-                    continue
-                car = queue[depth]
-                m = car.movement
-                leader = queue[depth - 1] if depth else None
-                lane_ready = plans[leader.vehicle].arrival - now + HEADWAY_S if leader else 0.
-                within = min(car.cruise, m.speed_limit)
-                # Earliest arrival with finite acceleration up to cruise speed.
-                v = min(car.speed, car.cruise)
-                ramp = min((car.cruise - v) / 2., (math.sqrt(v*v + 4.*car.distance) - v) / 2.)
-                earliest = ramp + max(0., car.distance - ramp * (v + ramp)) / car.cruise
-                slot = max(earliest, lane_ready, release.get(m.index, 0.))
-                if car.vehicle not in keep and car.vehicle not in priority:
-                    slot = max(slot, self.backlog.get(m.index, 0.))
-                    if m.index in self.defer:
-                        slot = max(slot, earliest + HEADWAY_S)
-                for cell, offset in m.cells:
-                    slot = max(slot, occupied.get(cell, 0.) - offset / within)
-                # Reserve until the rear leaves each cell, including travel
-                # across the cell and the safety buffer. Re-plan at the next tick.
-                previous = m.cells[0][0]
-                for cell, offset in m.cells:
-                    occupied[previous] = slot + (offset + car.length) / within + CLEARANCE_S
-                    previous = cell
-                if not leader:
-                    end = slot + (m.cells[-1][1] + car.length) / within
-                    if car.speed < 1.:
-                        end += STARTUP_S
-                    if self.stream[m.index] == self.anchor and len(queue) > 1:
-                        end = max(end, min(self.until - now, slot + HEADWAY_S * len(queue)))
-                    for foe in m.foes:
-                        release[foe] = max(release.get(foe, 0.), end)
-                permit = car.vehicle in keep or (car.vehicle in priority and slot - earliest <= 1e-6)
-                cap = None if permit else advisory(car, slot, self.step, leader)
-                plans[car.vehicle] = Plan(now + slot, slot - earliest, cap)
+        for queue, depth in self._sequence(lanes, keep, priority):
+            car = queue[depth]
+            m = car.movement
+            leader = queue[depth - 1] if depth else None
+            lane_ready = plans[leader.vehicle].arrival - now + HEADWAY_S if leader else 0.
+            within = min(car.cruise, m.speed_limit)
+            earliest = self._earliest(car)
+            slot = max(earliest, lane_ready, release.get(m.index, 0.))
+            if car.vehicle not in keep and car.vehicle not in priority:
+                slot = max(slot, self.backlog.get(m.index, 0.))
+                if m.index in self.defer:
+                    slot = max(slot, earliest + HEADWAY_S)
+            for cell, offset in m.cells:
+                slot = max(slot, occupied.get(cell, 0.) - offset / within)
+            # Reserve until the rear leaves each cell, including travel
+            # across the cell and the safety buffer. Re-plan at the next tick.
+            previous = m.cells[0][0]
+            for cell, offset in m.cells:
+                occupied[previous] = slot + (offset + car.length) / within + CLEARANCE_S
+                previous = cell
+            if not leader:
+                end = slot + (m.cells[-1][1] + car.length) / within
+                if car.speed < 1.:
+                    end += STARTUP_S
+                if self.stream[m.index] == self.anchor and len(queue) > 1:
+                    end = max(end, min(self.until - now, slot + HEADWAY_S * len(queue)))
+                for foe in m.foes:
+                    release[foe] = max(release.get(foe, 0.), end)
+            permit = car.vehicle in keep or (car.vehicle in priority and slot - earliest <= 1e-6)
+            cap = None if permit else advisory(car, slot, self.step, leader)
+            plans[car.vehicle] = Plan(now + slot, slot - earliest, cap)
         return plans
 
 
 class CooperativeController(RegionalController):
     """Share downstream queue estimates before any gate is updated."""
 
-    def __init__(self, path, events, step, guard67="queue"):
-        super().__init__(path, events)
-        self.gates = {j: WindowGate(node, step) for j, node in self.nodes.items()}
+    def __init__(self, path, events, step, guard67="queue", *, hybrid=False):
+        super().__init__(path, events, request_step=step if hybrid else None, hybrid=hybrid)
+        gate = WindowGate
+        if hybrid:
+            from .hybrid import HybridGate
+            gate = HybridGate
+        self.gates = {j: gate(node, step) for j, node in self.nodes.items()}
         self.links = neighbours(path, self.nodes)
         self.communications = 0
         self.monitored = {src: (j, movements[0].detector, n.incoming[src])
@@ -240,7 +256,7 @@ class CooperativeController(RegionalController):
                 local[vid] = data
             if data[tc.VAR_SPEED] < 4.:
                 lane = self.monitored.get(data[tc.VAR_LANE_ID])
-                if lane and lane[2] - data[tc.VAR_LANEPOSITION] <= 91.44:
+                if lane and lane[2] - data[tc.VAR_LANEPOSITION] <= CHECKPOINTS[0][0]:
                     queues[lane[0], lane[1]] += 1
         self.lane_holds = self.guard.update(local, vehicles)
         for j, gate in self.gates.items():
@@ -271,6 +287,11 @@ class CooperativeController(RegionalController):
     def summary(self):
         activity = (dict(v76_hold_steps=self.meter.hold_steps, v76_drain_steps=self.meter.drain_steps)
                     if self.meter else {})
+        if self.hybrid:
+            totals = Counter()
+            for gate in self.gates.values():
+                totals.update(gate.audit)
+            activity["planning_samples"] = dict(totals)
         return dict(super().summary(), **activity, coordinated_links=len(self.links),
                     queue_messages=self.communications, lane_holds_67=self.guard.starts,
                     guard67=self.guard.mode, headway_alerts_67=self.guard.alerts,

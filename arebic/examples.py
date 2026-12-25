@@ -38,19 +38,24 @@ def version_assets():
 
 
 def requests(root):
-    """Separate short, fully equipped runs. Never pool with archived trials."""
+    """Separate short request-order and hybrid runs. Never pool with archived trials."""
     examples = {}
-    for network in ("single", "va", "district"):
-        directory = root / network
-        s = run(Experiment(network=network, orchestrate=True, safety=True, ssam=True),
-                directory, replay=True)
+    specs = [Experiment(network=n, orchestrate=True, safety=True, ssam=True)
+             for n in ("single", "va", "district")]
+    specs.extend(Experiment(network=n, hybrid=True, penetration=.5, safety=True, ssam=True)
+                 for n in ("va", "district"))
+    for experiment in specs:
+        study = "hybrid" if experiment.hybrid else "requests"
+        key = experiment.network + "_" + study
+        directory = root / key
+        s = run(experiment, directory, replay=True)
         if s["collisions"] or s["teleports"]:
-            saved = Path(mkdtemp(prefix="check-", dir="runs")) / network
+            saved = Path(mkdtemp(prefix="check-", dir="runs")) / key
             copytree(directory, saved)
             raise RuntimeError(f"Inspect collisions or teleports in {saved}")
         record = json.loads((directory / "replay.json").read_text(encoding="utf8"))
-        record["study"] = "requests"
-        examples[network + "_requests"] = record
+        record["study"] = study
+        examples[key] = record
     payload = json.dumps(examples, separators=(",", ":"), allow_nan=False)
     return "window.AREBIC_REQUESTS=" + payload + ";\n"
 
